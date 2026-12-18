@@ -29,9 +29,6 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
-// Data class to hold parsed nutrient information
-data class NutrientData(val name: String, val value: Double, val unit: String)
-
 class MainActivity : AppCompatActivity() {
 
     private lateinit var viewBinding: ActivityMainBinding
@@ -230,19 +227,7 @@ class MainActivity : AppCompatActivity() {
         val allLines = result.textBlocks.flatMap { it.lines }
         Log.d(TAG, "--- FULL OCR TEXT ---\n${result.text}")
 
-        val keywords = linkedMapOf(
-            "Energy" to listOf("energy", "kcal", "calories", "valor energético", "valor energetico"),
-            "Saturated Fat" to listOf("(?<!trans[\\s\\-])saturated fat", "(?<!trans[\\s\\-])saturated[\\s\\-]fat", "\\bsaturates\\b", "grasas saturadas", "saturada"),
-            "Trans Fat" to listOf("trans fat", "trans[\\s\\-]fat", "\\btrans\\b", "grasas trans"),
-            "Fat" to listOf("total fat", "fat(?!\\s*saturated|\\s*trans|\\s*mono|\\s*poly)", "grasas totales", "grasas", "gordura"),
-            "Sugars" to listOf("total sugars", "of which sugars", "azúcares", "azucares", "(?<!added[\\s\\-])sugars?"),
-            "Added Sugars" to listOf("added sugars", "added sugar", "azúcares añadidos"),
-            "Carbohydrate" to listOf("total carbohydrate", "carbohydrate(?!\\s*sugars)", "carbohydrates", "carbobydrate", "carbohydrate", "hidratos de carbono", "carbo"),
-            "Protein" to listOf("protein", "proteínas", "proteina"),
-            "Fibre" to listOf("fibre", "fiber", "fibra"),
-            "Salt" to listOf("salt", "sal"),
-            "Sodium" to listOf("sodium", "sodio")
-        )
+        val keywords = nutrientKeywords
 
         // 1. Column and Serving Size Detection
         var x100: Int? = null
@@ -298,10 +283,11 @@ class MainActivity : AppCompatActivity() {
         val lineToRowIdx = allLines.associateWith { (it.boundingBox?.centerY() ?: 0) / rowHeight }
         val rows = allLines.groupBy { lineToRowIdx[it]!! }.toSortedMap()
 
-        val parsedNutrients = mutableMapOf<String, NutrientData>()
+        val paragraphNutrients = ParagraphNutritionParser.parse(result.text, keywords)
+        val parsedNutrients = paragraphNutrients?.toMutableMap() ?: mutableMapOf()
         val numberRegex = Regex("""(?<![.,\d])(\d+[.,]\d+|\d+)(?![.,\d])(?!\s*%)""")
 
-        for ((mainKey, aliases) in keywords) {
+        for ((mainKey, aliases) in if (paragraphNutrients == null) keywords else emptyMap()) {
             rowSearch@for ((rowIndex, linesInRow) in rows) {
                 val rowText = linesInRow.joinToString(" ") { it.text }
                 val rowLower = rowText.lowercase()

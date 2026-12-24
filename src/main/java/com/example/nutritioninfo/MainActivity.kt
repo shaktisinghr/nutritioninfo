@@ -2,6 +2,7 @@ package com.example.nutritioninfo
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Bundle
@@ -13,9 +14,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
 import com.example.nutritioninfo.databinding.ActivityMainBinding
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -27,7 +25,6 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import java.io.IOException
 import java.nio.ByteBuffer
-import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -37,8 +34,6 @@ class MainActivity : AppCompatActivity() {
 
     private var assetImages = listOf<String>()
     private var currentAssetIndex = 0
-
-    private data class ValueWithPos(val value: Double, val centerX: Int, val indexInText: Int = -1)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,18 +175,17 @@ class MainActivity : AppCompatActivity() {
                     imageProxy.close()
 
                     if (bitmap != null) {
-                        processImageForText(InputImage.fromBitmap(bitmap, rotation))
+                        processImageForText(bitmap, rotation)
                     }
                 }
             }
         )
     }
     
-    private fun processImageForText(image: InputImage) {
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        recognizer.process(image)
-            .addOnSuccessListener { visionText ->
-                processTextBlock(visionText)
+    private fun processImageForText(bitmap: Bitmap, rotation: Int) {
+        NutritionLabelOcr.recognize(bitmap, rotation, cameraExecutor)
+            .addOnSuccessListener { result ->
+                processTextBlock(result.label)
             }
             .addOnFailureListener { e ->
                 Log.e(TAG, "Recognition failed", e)
@@ -204,7 +198,7 @@ class MainActivity : AppCompatActivity() {
             assets.open(fileName).use { inputStream ->
                 val bitmap = BitmapFactory.decodeStream(inputStream)
                 if (bitmap != null) {
-                    processImageForText(InputImage.fromBitmap(bitmap, 0))
+                    processImageForText(bitmap, 0)
                 }
             }
         } catch (e: IOException) {
@@ -223,155 +217,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun processTextBlock(result: com.google.mlkit.vision.text.Text) {
-        val allLines = result.textBlocks.flatMap { it.lines }
-        Log.d(TAG, "--- FULL OCR TEXT ---\n${result.text}")
-
-        val keywords = nutrientKeywords
-
-        // 1. Column and Serving Size Detection
-        var x100: Int? = null
-        var xServe: Int? = null
-        var serveSize: Double? = null
-        var isLiquid = false
-
-        allLines.forEach { line ->
-            val text = line.text.lowercase(Locale.ROOT)
-            val centerX = line.boundingBox?.centerX() ?: 0
-            
-            val isPer = text.contains("per") || text.contains("/") || text.contains("pro") || text.contains("cada") || text.contains("por")
-            val has100 = text.contains("100") || text.contains("10.0")
-            
-            val isNutrientLine = keywords.values.flatten().any { 
-                Regex("\\b${it.replace("(?<!trans[\\s\\-])", "").replace("(?!\\s*saturated|\\s*trans|\\s*mono|\\s*poly)", "")}\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
-            }
-
-            if (has100 && (text.contains("g") || text.contains("ml") || isPer) && !isNutrientLine) {
-                x100 = centerX
-                if (text.contains("ml")) isLiquid = true
-            }
-            
-            val isServeHeader = isPer && (text.contains("serve") || text.contains("portion") || text.contains("porç") || text.contains("porcion"))
-            if (isServeHeader && !isNutrientLine) {
-                xServe = centerX
-            }
-            
-            if (text.contains("serve") || text.contains("portion") || text.contains("porç") || text.contains("porcion")) {
-                val match = Regex("""(\d+[.,]\d+|\d+)\s*(g|ml)""").find(text)
-                if (match != null && serveSize == null) {
-                    serveSize = match.groupValues[1].replace(",", ".").toDoubleOrNull()
-                    if (match.groupValues[2] == "ml") isLiquid = true
-                }
-            }
-        }
-        
-        if (x100 != null && xServe != null && abs(x100 - xServe) < 50) {
-            x100 = null
-            xServe = null
-        }
-
-        if (serveSize == null) {
-            val match = Regex("""serving size[^0-9]{0,20}(\d+[.,]\d+|\d+)\s*(g|ml)""").find(result.text.lowercase())
-            if (match != null) {
-                serveSize = match.groupValues[1].replace(",", ".").toDoubleOrNull()
-                if (match.groupValues[2] == "ml") isLiquid = true
-            }
-        }
-
-        // 2. Group Lines into Rows with a larger threshold for Image 1 alignment
-        val rowHeight = 25
-        val lineToRowIdx = allLines.associateWith { (it.boundingBox?.centerY() ?: 0) / rowHeight }
-        val rows = allLines.groupBy { lineToRowIdx[it]!! }.toSortedMap()
-
-        val paragraphNutrients = ParagraphNutritionParser.parse(result.text, keywords)
-        val parsedNutrients = paragraphNutrients?.toMutableMap() ?: mutableMapOf()
-        val numberRegex = Regex("""(?<![.,\d])(\d+[.,]\d+|\d+)(?![.,\d])(?!\s*%)""")
-
-        for ((mainKey, aliases) in if (paragraphNutrients == null) keywords else emptyMap()) {
-            rowSearch@for ((rowIndex, linesInRow) in rows) {
-                val rowText = linesInRow.joinToString(" ") { it.text }
-                val rowLower = rowText.lowercase()
-                
-                val matchingAlias = aliases.find { Regex("\\b$it\\b", RegexOption.IGNORE_CASE).containsMatchIn(rowLower) }
-                if (matchingAlias != null) {
-                    val aliasRegex = Regex(matchingAlias, RegexOption.IGNORE_CASE)
-                    val aliasMatch = aliasRegex.find(rowLower)!!
-                    val keywordEndIndexInRowText = aliasMatch.range.last
-                    
-                    val valuesInContext = mutableListOf<ValueWithPos>()
-                    
-                    fun extractFrom(lines: List<com.google.mlkit.vision.text.Text.Line>, textSource: String, indexOffset: Int) {
-                        lines.forEach { line ->
-                            numberRegex.findAll(line.text).forEach { match ->
-                                val v = match.value.replace(",", ".").toDoubleOrNull() ?: return@forEach
-                                if ((v == 100.0 || v == 10.0) && (line.text.contains("100") || line.text.contains("per") || line.text.contains("valor"))) return@forEach
-                                
-                                val startIdx = match.range.first
-                                val relX = (startIdx + match.range.last) / 2.0 / line.text.length
-                                val centerX = (line.boundingBox?.left ?: 0) + relX * (line.boundingBox?.width() ?: 0)
-                                
-                                val absIdx = indexOffset + textSource.indexOf(line.text) + startIdx
-                                valuesInContext.add(ValueWithPos(v, centerX.toInt(), absIdx))
-                            }
-                        }
-                    }
-
-                    extractFrom(linesInRow, rowText, 0)
-                    // Check next row for paragraph overflow (interleaved nutrients like Image 4)
-                    rows[rowIndex + 1]?.let { extractFrom(it, it.joinToString(" ") { line -> line.text }, 1000) }
-
-                    if (valuesInContext.isNotEmpty()) {
-                        var v100: Double? = null
-                        var vServe: Double? = null
-                        
-                        // Paragraph Logic: prioritize value immediately following the keyword
-                        val valuesAfter = valuesInContext.filter { it.indexInText > keywordEndIndexInRowText }.sortedBy { it.indexInText }
-                        val immediatelyAfter = valuesAfter.firstOrNull()
-                        
-                        val isParagraphMatch = immediatelyAfter != null && (
-                            (immediatelyAfter.indexInText < 1000 && immediatelyAfter.indexInText - keywordEndIndexInRowText < 40) ||
-                            (immediatelyAfter.indexInText >= 1000 && immediatelyAfter.indexInText < 1050)
-                        )
-
-                        if (isParagraphMatch) {
-                            v100 = immediatelyAfter.value
-                            Log.d(TAG, "Paragraph match for $mainKey: picked $v100")
-                        } else if (x100 != null || xServe != null) {
-                            if (x100 != null) v100 = valuesInContext.filter { it.indexInText < 1000 }.minByOrNull { abs(it.centerX - x100) }?.value
-                            if (xServe != null) vServe = valuesInContext.filter { it.indexInText < 1000 }.minByOrNull { abs(it.centerX - xServe) }?.value
-                        } else {
-                            v100 = valuesInContext.first().value
-                        }
-                        
-                        var finalVal = v100
-                        if (finalVal == null && vServe != null && serveSize != null && serveSize > 0) {
-                            finalVal = (vServe / serveSize) * 100.0
-                        }
-                        
-                        if (finalVal != null) {
-                            var v = finalVal
-                            if (mainKey != "Energy" && mainKey != "Sodium" && v > 100.0) {
-                                while (v > 100.0) v /= 10.0
-                            }
-                            if (mainKey == "Sodium" && v > 50000.0) {
-                                while (v > 50000.0) v /= 10.0
-                            }
-                            if (mainKey == "Energy") {
-                                if (rowLower.contains("kj") || (v > 1000.0 && !rowLower.contains("kcal"))) {
-                                    v /= 4.184
-                                }
-                            }
-                            parsedNutrients[mainKey] = NutrientData(mainKey, v, if (mainKey == "Energy") "kcal" else if (mainKey == "Sodium") "mg" else "g")
-                            break@rowSearch
-                        }
-                    }
-                }
-            }
-        }
-        
-        if (parsedNutrients.containsKey("Salt") && !parsedNutrients.containsKey("Sodium")) {
-            parsedNutrients["Sodium"] = NutrientData("Sodium", parsedNutrients["Salt"]!!.value * 400.0, "mg")
-        }
+    private fun processTextBlock(result: ParsedLabel) {
+        val (parsedNutrients, isLiquid) = result
 
         val unitLabel = if (isLiquid) "100ml" else "100g"
         val formattedResult = StringBuilder()

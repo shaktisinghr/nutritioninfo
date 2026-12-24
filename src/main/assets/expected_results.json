@@ -1,0 +1,141 @@
+{
+  "description": "Expected per-100 g values printed on each sample label, using the nutrient names the app displays. The app shows one decimal place, so round these values the same way before comparing. upperBounds lists values the label gives only as a maximum.",
+  "units": {
+    "Energy": "kcal",
+    "Fat": "g",
+    "Saturated Fat": "g",
+    "Trans Fat": "g",
+    "Carbohydrate": "g",
+    "Sugars": "g",
+    "Added Sugars": "g",
+    "Protein": "g",
+    "Fibre": "g",
+    "Salt": "g",
+    "Sodium": "mg"
+  },
+  "images": {
+    "nutritionallabel-1.jpg": {
+      "nutrients": {
+        "Energy": 558,
+        "Fat": 34.6,
+        "Saturated Fat": 16.0,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 55.2,
+        "Sugars": 1.0,
+        "Protein": 6.4,
+        "Sodium": 892
+      }
+    },
+    "nutritionallabel-2.png": {
+      "notes": "Read the per 100 g column, not the per-serve % RDA column.",
+      "nutrients": {
+        "Energy": 492,
+        "Fat": 19.9,
+        "Saturated Fat": 9.8,
+        "Trans Fat": 0,
+        "Carbohydrate": 73.4,
+        "Sugars": 37,
+        "Added Sugars": 35.2,
+        "Protein": 4.7,
+        "Sodium": 118
+      }
+    },
+    "nutritionallabel-3.png": {
+      "nutrients": {
+        "Energy": 479,
+        "Fat": 18.0,
+        "Saturated Fat": 9.3,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 73.3,
+        "Sugars": 32.2,
+        "Protein": 5.9
+      }
+    },
+    "nutritionallabel-4.png": {
+      "notes": "Paragraph label; ignore the bracketed % RDA values.",
+      "nutrients": {
+        "Energy": 507,
+        "Fat": 27.3,
+        "Saturated Fat": 12.7,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 61.1,
+        "Sugars": 35.7,
+        "Added Sugars": 33.9,
+        "Protein": 7.3,
+        "Sodium": 181.5
+      }
+    },
+    "nutritionallabel-5.png": {
+      "notes": "Read the per 100 g column, not the per 30 g + 200 ml milk column (258 kcal, 135 mg sodium).",
+      "nutrients": {
+        "Energy": 373,
+        "Fat": 3.0,
+        "Saturated Fat": 1.2,
+        "Trans Fat": 0,
+        "Carbohydrate": 81.0,
+        "Sugars": 27.5,
+        "Added Sugars": 27.0,
+        "Protein": 9.0,
+        "Fibre": 7.0,
+        "Sodium": 250
+      }
+    },
+    "nutritionallabel-6.png": {
+      "notes": "Read the per 100 g column, not the % RDA per serve column.",
+      "nutrients": {
+        "Energy": 598,
+        "Fat": 47.4,
+        "Saturated Fat": 32.1,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 40.7,
+        "Sugars": 24.4,
+        "Added Sugars": 23.3,
+        "Protein": 7.6,
+        "Sodium": 18
+      }
+    },
+    "nutritionallabel-7.png": {
+      "nutrients": {
+        "Energy": 595,
+        "Fat": 42.7,
+        "Carbohydrate": 44.4,
+        "Sugars": 39.9,
+        "Protein": 8.2
+      },
+      "upperBounds": {
+        "Saturated Fat": 14.1,
+        "Trans Fat": 0.1
+      }
+    },
+    "nutritionallabel-8.png": {
+      "notes": "Two-column table; trans fat is printed as <0.5 g.",
+      "nutrients": {
+        "Energy": 498,
+        "Fat": 23.44,
+        "Saturated Fat": 22.7,
+        "Carbohydrate": 65.14,
+        "Sugars": 17.69,
+        "Protein": 6.61,
+        "Fibre": 5.45
+      },
+      "upperBounds": {
+        "Trans Fat": 0.5
+      }
+    },
+    "nutritionallabel-9.png": {
+      "notes": "Values are per serving, and the serving is 100 g; ignore the % Daily Value column.",
+      "nutrients": {
+        "Energy": 453,
+        "Fat": 32,
+        "Saturated Fat": 16,
+        "Trans Fat": 0,
+        "Carbohydrate": 58,
+        "Sugars": 8,
+        "Added Sugars": 8,
+        "Protein": 7,
+        "Fibre": 6,
+        "Sodium": 671
+      }
+    }
+  }
+}

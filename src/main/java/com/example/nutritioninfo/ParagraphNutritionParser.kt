@@ -16,31 +16,36 @@ internal val nutrientKeywords = linkedMapOf(
     "Sodium" to listOf("sodium", "sodio")
 )
 
-internal object ParagraphNutritionParser {
-    private data class Label(val name: String, val start: Int, val end: Int)
+internal data class NutrientLabel(val name: String, val start: Int, val end: Int)
 
+internal class NutrientLabels(keywords: Map<String, List<String>>) {
+    private val patterns = keywords.flatMap { (name, aliases) ->
+        aliases.filterNot { name == "Energy" && it == "kcal" }.map { alias ->
+            name to Regex("\\b$alias\\b", RegexOption.IGNORE_CASE)
+        }
+    }
+
+    fun findIn(source: String): List<NutrientLabel> {
+        val candidates = patterns.flatMap { (name, pattern) ->
+            pattern.findAll(source).map { NutrientLabel(name, it.range.first, it.range.last + 1) }
+        }.sortedWith(compareBy<NutrientLabel> { it.start }.thenByDescending { it.end })
+        val labels = mutableListOf<NutrientLabel>()
+        for (candidate in candidates) {
+            if (labels.lastOrNull()?.let { candidate.start < it.end } != true) labels.add(candidate)
+        }
+        return labels
+    }
+}
+
+internal object ParagraphNutritionParser {
     fun parse(text: String, keywords: Map<String, List<String>>): Map<String, NutrientData>? {
         if (!Regex("""\bper\s*100\s*(?:g|ml)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return null
 
-        fun labelsIn(source: String): List<Label> {
-            val candidates = keywords.flatMap { (name, aliases) ->
-                aliases.filterNot { name == "Energy" && it == "kcal" }.flatMap { alias ->
-                    Regex("\\b$alias\\b", RegexOption.IGNORE_CASE).findAll(source).map {
-                        Label(name, it.range.first, it.range.last + 1)
-                    }.toList()
-                }
-            }.sortedWith(compareBy<Label> { it.start }.thenByDescending { it.end })
-            val labels = mutableListOf<Label>()
-            for (candidate in candidates) {
-                if (labels.lastOrNull()?.let { candidate.start < it.end } != true) labels.add(candidate)
-            }
-            return labels
-        }
-
+        val matcher = NutrientLabels(keywords)
         val withoutParentheses = text.replace(Regex("""\([^)]*\)"""), " ")
-        if (withoutParentheses.lines().none { labelsIn(it).size >= 2 }) return null
+        if (withoutParentheses.lines().none { matcher.findIn(it).size >= 2 }) return null
 
-        val labels = labelsIn(withoutParentheses)
+        val labels = matcher.findIn(withoutParentheses)
         val valueRegex = Regex("""^\s*[:=\-]?\s*(\d+(?:[.,]\d+)?)\s*(kcal|kj|mg|g)\b""", RegexOption.IGNORE_CASE)
         val nutrients = mutableMapOf<String, NutrientData>()
         labels.forEachIndexed { index, label ->

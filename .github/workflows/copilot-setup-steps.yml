@@ -41,16 +41,9 @@ jobs:
             sdkmanager "system-images;android-34;google_apis;x86_64"
           fi
 
+      # Prepare KVM for on-demand device tests; see .github/README.md.
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Boot Android Emulator
-        run: |
-          echo "no" | avdmanager create avd -n ocr_test_avd -k "system-images;android-34;google_apis;x86_64" --force
-          nohup $ANDROID_HOME/emulator/emulator -avd ocr_test_avd -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
-          adb wait-for-device
-          adb shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 2; done;'
-          adb devices

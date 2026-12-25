@@ -1,19 +1,28 @@
 package com.example.nutritioninfo
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
+import androidx.lifecycle.lifecycleScope
 import com.example.nutritioninfo.databinding.ActivityMainBinding
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -30,10 +39,23 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var viewBinding: ActivityMainBinding
     private lateinit var cameraExecutor: ExecutorService
+    private val genAiParser by lazy { GenAiNutritionParser() }
     private var imageCapture: ImageCapture? = null
 
     private var assetImages = listOf<String>()
     private var currentAssetIndex = 0
+
+    private val documentScannerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val pageUri = scanResult?.pages?.firstOrNull()?.imageUri
+            if (pageUri != null) {
+                processScannedImage(pageUri)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +80,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 processImageAsset(assetImages[currentAssetIndex])
             }
+        }
+
+        viewBinding.scanLabelButton.setOnClickListener {
+            startDocumentScan()
         }
 
         viewBinding.nextAssetButton.setOnClickListener {
@@ -182,10 +208,59 @@ class MainActivity : AppCompatActivity() {
         )
     }
     
+    private fun startDocumentScan() {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(1)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+
+        GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(this)
+            .addOnSuccessListener { intentSender ->
+                documentScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "ML Kit Document Scanner unavailable; falling back to CameraX", e)
+                Toast.makeText(this, R.string.scanner_unavailable_fallback, Toast.LENGTH_SHORT).show()
+                currentAssetIndex = -1
+                viewBinding.testImageView.visibility = View.GONE
+                viewBinding.cameraPreviewView.visibility = View.VISIBLE
+                takePhoto()
+            }
+    }
+
+    private fun processScannedImage(imageUri: Uri) {
+        try {
+            contentResolver.openInputStream(imageUri)?.use { inputStream ->
+                val bitmap = BitmapFactory.decodeStream(inputStream)
+                if (bitmap != null) {
+                    currentAssetIndex = -1
+                    viewBinding.testImageView.setImageBitmap(bitmap)
+                    viewBinding.testImageView.visibility = View.VISIBLE
+                    viewBinding.cameraPreviewView.visibility = View.GONE
+                    processImageForText(bitmap, 0)
+                }
+            }
+        } catch (e: IOException) {
+            Log.e(TAG, "Error opening scanned document image", e)
+            Toast.makeText(this, R.string.recognition_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun processImageForText(bitmap: Bitmap, rotation: Int) {
         NutritionLabelOcr.recognize(bitmap, rotation, cameraExecutor)
             .addOnSuccessListener { result ->
                 processTextBlock(result.label)
+                if (result.label.nutrients.size < 4 && result.text.isNotBlank()) {
+                    lifecycleScope.launch {
+                        val supplemented = genAiParser.supplement(result.text, result.label)
+                        if (supplemented.nutrients.size > result.label.nutrients.size) {
+                            processTextBlock(supplemented)
+                        }
+                    }
+                }
             }
             .addOnFailureListener { e ->
                 Log.e(TAG, "Recognition failed", e)
@@ -280,6 +355,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         cameraExecutor.shutdown()
+        genAiParser.close()
     }
 
     companion object {

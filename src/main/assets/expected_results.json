@@ -136,6 +136,304 @@
         "Fibre": 6,
         "Sodium": 671
       }
+    },
+    "nutritionallabel-10.png": {
+      "notes": "Britannia Nutri Choice Digestive Zero Biscuits; read the per 100 g column, ignore % RDA.",
+      "nutrients": {
+        "Energy": 479,
+        "Fat": 21,
+        "Saturated Fat": 10.2,
+        "Trans Fat": 0,
+        "Carbohydrate": 68.4,
+        "Sugars": 0.5,
+        "Added Sugars": 0,
+        "Protein": 8.6,
+        "Fibre": 9,
+        "Sodium": 396
+      }
+    },
+    "nutritionallabel-11.png": {
+      "notes": "Cadbury Oreo Original Sandwich Biscuits; per 100 g dotted-leader list.",
+      "nutrients": {
+        "Energy": 483,
+        "Fat": 19.6,
+        "Saturated Fat": 9.7,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 71.9,
+        "Sugars": 38.9,
+        "Added Sugars": 38.5,
+        "Protein": 5.2,
+        "Sodium": 420
+      }
+    },
+    "nutritionallabel-12.png": {
+      "notes": "Lay's India's Magic Masala Potato Chips; Saturated Fat lists two oil options (14.9 g or 7.6 g), first/higher value expected.",
+      "nutrients": {
+        "Energy": 546,
+        "Fat": 33.2,
+        "Saturated Fat": 14.9,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 54.9,
+        "Sugars": 1.1,
+        "Added Sugars": 0.7,
+        "Protein": 6.9,
+        "Sodium": 663
+      }
+    },
+    "nutritionallabel-13.png": {
+      "notes": "Kurkure Masala Munch; Saturated Fat lists two oil options (15.1 g or 7.7 g), first/higher value expected.",
+      "nutrients": {
+        "Energy": 554,
+        "Fat": 33.4,
+        "Saturated Fat": 15.1,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 57.5,
+        "Sugars": 1.4,
+        "Added Sugars": 0.8,
+        "Protein": 6,
+        "Sodium": 694
+      }
+    },
+    "nutritionallabel-14.png": {
+      "notes": "Haldiram's Bhujia Sev; Trans Fat is printed as <0.1 g.",
+      "nutrients": {
+        "Energy": 602,
+        "Fat": 44.56,
+        "Saturated Fat": 18.72,
+        "Carbohydrate": 37.36,
+        "Sugars": 0,
+        "Added Sugars": 0,
+        "Protein": 12.95,
+        "Fibre": 4.68,
+        "Sodium": 788
+      },
+      "upperBounds": {
+        "Trans Fat": 0.1
+      }
+    },
+    "nutritionallabel-15.png": {
+      "notes": "Maggi 2-Minute Masala Noodles; read the Per 100g column, not Per Serve (70 g) or %GDA; Saturated Fat and Trans Fat are printed as 'not more than'.",
+      "nutrients": {
+        "Energy": 384,
+        "Fat": 12.5,
+        "Carbohydrate": 59.6,
+        "Sugars": 1.8,
+        "Added Sugars": 1.1,
+        "Protein": 8.2,
+        "Sodium": 1000
+      },
+      "upperBounds": {
+        "Saturated Fat": 8.2,
+        "Trans Fat": 0.13
+      }
+    },
+    "nutritionallabel-16.png": {
+      "notes": "Knorr Thick Tomato Soup; read the Per 100 g product column, not Per Serve or % RDA/Serve.",
+      "nutrients": {
+        "Energy": 350,
+        "Fat": 5.7,
+        "Saturated Fat": 3.1,
+        "Trans Fat": 0.1,
+        "Carbohydrate": 71.3,
+        "Sugars": 34.8,
+        "Added Sugars": 26.4,
+        "Protein": 5.6,
+        "Fibre": 4.7,
+        "Sodium": 3961
+      }
+    },
+    "nutritionallabel-17.png": {
+      "notes": "Kellogg's Original Corn Flakes; read the PER 100 g column, not %RDA or 30 g serving with 200 ml milk.",
+      "nutrients": {
+        "Energy": 378,
+        "Fat": 1.0,
+        "Saturated Fat": 0.6,
+        "Trans Fat": 0,
+        "Carbohydrate": 86.9,
+        "Sugars": 9.2,
+        "Added Sugars": 8.0,
+        "Protein": 6.7,
+        "Fibre": 2.5,
+        "Sodium": 490
+      }
+    },
+    "nutritionallabel-18.png": {
+      "notes": "Quaker Rolled Oats; read the PER 100 g column, not PER SERVE (50 g) or % RDA.",
+      "nutrients": {
+        "Energy": 407,
+        "Fat": 9.5,
+        "Saturated Fat": 1.9,
+        "Trans Fat": 0,
+        "Carbohydrate": 68.5,
+        "Sugars": 1.8,
+        "Added Sugars": 0,
+        "Protein": 12,
+        "Fibre": 10,
+        "Sodium": 9.5
+      }
+    },
+    "nutritionallabel-19.png": {
+      "notes": "Bagrry's Crunchy Muesli; white-on-red table; read Per 100g column, not Per 30g or %RDA.",
+      "nutrients": {
+        "Energy": 386,
+        "Fat": 5.7,
+        "Saturated Fat": 1,
+        "Trans Fat": 0,
+        "Carbohydrate": 78.1,
+        "Sugars": 15.8,
+        "Added Sugars": 12,
+        "Protein": 10,
+        "Fibre": 9,
+        "Sodium": 160
+      }
+    },
+    "nutritionallabel-20.png": {
+      "notes": "Cadbury Dairy Milk Silk Oreo; white-on-purple circle, per 100 g.",
+      "nutrients": {
+        "Energy": 563,
+        "Fat": 34.8,
+        "Saturated Fat": 22.3,
+        "Trans Fat": 0.2,
+        "Carbohydrate": 56.9,
+        "Sugars": 48.9,
+        "Added Sugars": 42.7,
+        "Protein": 6.0,
+        "Sodium": 207
+      }
+    },
+    "nutritionallabel-21.png": {
+      "notes": "Pintola Crunchy Peanut Butter; read Per 100g column, ignore %RDA. Label also prints Added Salt(mg) 0.",
+      "nutrients": {
+        "Energy": 639,
+        "Fat": 49,
+        "Saturated Fat": 7,
+        "Trans Fat": 0,
+        "Carbohydrate": 18,
+        "Sugars": 3,
+        "Added Sugars": 0,
+        "Protein": 30,
+        "Fibre": 9,
+        "Salt": 0,
+        "Sodium": 19
+      }
+    },
+    "nutritionallabel-22.png": {
+      "notes": "Kissan Mixed Fruit Jam; paragraph listing Per 100g, Per Serve, and %RDA; Saturated Fat is printed as TRACE.",
+      "nutrients": {
+        "Energy": 285,
+        "Fat": 0.1,
+        "Trans Fat": 0,
+        "Carbohydrate": 70.5,
+        "Sugars": 68.1,
+        "Added Sugars": 62.6,
+        "Protein": 0.3,
+        "Fibre": 0.8,
+        "Sodium": 51
+      },
+      "upperBounds": {
+        "Saturated Fat": 0
+      }
+    },
+    "nutritionallabel-23.png": {
+      "notes": "Tropicana 100% Orange Juice; values are PER 100ml; ignore %RDA PER SERVE.",
+      "nutrients": {
+        "Energy": 45,
+        "Fat": 0,
+        "Saturated Fat": 0,
+        "Trans Fat": 0,
+        "Carbohydrate": 10.3,
+        "Sugars": 10.3,
+        "Added Sugars": 0,
+        "Protein": 0.7,
+        "Sodium": 5
+      }
+    },
+    "nutritionallabel-24.png": {
+      "notes": "Cadbury Bournvita; read Per 100g column, ignore %RDA and vitamins/minerals.",
+      "nutrients": {
+        "Energy": 381,
+        "Fat": 1.8,
+        "Saturated Fat": 0.9,
+        "Trans Fat": 0,
+        "Carbohydrate": 86,
+        "Sugars": 46,
+        "Added Sugars": 32.2,
+        "Protein": 7,
+        "Fibre": 3.5,
+        "Sodium": 175
+      }
+    },
+    "nutritionallabel-25.png": {
+      "notes": "Paper Boat Dry Fruit Chikki; Saturated Fat (NMT 2.8) and Trans Fat (NMT 0.0) are printed as 'not more than'.",
+      "nutrients": {
+        "Energy": 463.4,
+        "Fat": 21.0,
+        "Carbohydrate": 59.7,
+        "Sugars": 48.2,
+        "Added Sugars": 28.8,
+        "Protein": 8.9,
+        "Fibre": 3.6,
+        "Sodium": 36.0
+      },
+      "upperBounds": {
+        "Saturated Fat": 2.8,
+        "Trans Fat": 0.0
+      }
+    },
+    "nutritionallabel-26.png": {
+      "notes": "Amul Taaza Toned Milk; Amount per 100 g table.",
+      "nutrients": {
+        "Energy": 58.2,
+        "Fat": 3.0,
+        "Saturated Fat": 2.0,
+        "Trans Fat": 0,
+        "Carbohydrate": 4.8,
+        "Added Sugars": 0.0,
+        "Protein": 3.0
+      }
+    },
+    "nutritionallabel-27.png": {
+      "notes": "Kissan Fresh Tomato Ketchup; paragraph listing Per 100 g Product, Per Serve, and % RDA/Serve.",
+      "nutrients": {
+        "Energy": 133,
+        "Fat": 0.4,
+        "Saturated Fat": 0.03,
+        "Trans Fat": 0,
+        "Carbohydrate": 31,
+        "Sugars": 29.2,
+        "Added Sugars": 26,
+        "Protein": 1.1,
+        "Fibre": 0.6,
+        "Sodium": 948
+      }
+    },
+    "nutritionallabel-28.png": {
+      "notes": "Veeba Eggless Veg Mayonnaise; read Per 100g column, ignore %RDA Per Serve.",
+      "nutrients": {
+        "Energy": 256.08,
+        "Fat": 22.0,
+        "Saturated Fat": 3.54,
+        "Trans Fat": 0,
+        "Carbohydrate": 14.52,
+        "Sugars": 8.25,
+        "Added Sugars": 8.25,
+        "Protein": 0,
+        "Sodium": 840
+      }
+    },
+    "nutritionallabel-29.png": {
+      "notes": "Pringles Scorchin' Red Hot Chilli; table beside ingredients paragraph; read Per 100 g column.",
+      "nutrients": {
+        "Energy": 536,
+        "Fat": 31.6,
+        "Saturated Fat": 13.6,
+        "Trans Fat": 0.2,
+        "Carbohydrate": 57.4,
+        "Sugars": 3.0,
+        "Added Sugars": 2.8,
+        "Protein": 5.4,
+        "Sodium": 887
+      }
     }
   }
 }

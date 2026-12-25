@@ -12,11 +12,12 @@ compares the result with
 
 ## Current status
 
-Recorded on 24 December 2026 on a local Android 14 emulator (API 34,
-`google_apis`, x86_64): **9 of 9 labels pass**, up from 5 of 9 with the same
-images, expected values and tolerance.
+Recorded on 25 December 2026 on a local Windows Android 14 emulator (API 34,
+`google_apis`, x86_64, WHPX) via `.\scripts\run-ocr-tests.ps1`: **29 of 29
+labels pass** (**9 of 9** original labels pass; **20 of 20** newly added
+BigBasket labels pass, up from 8 of 20 on the initial expanded run).
 
-| Label | Layout | Result |
+| Label | Product / Layout | Result |
 |---|---|---|
 | `nutritionallabel-1.jpg` | Table with a unit column | Pass |
 | `nutritionallabel-2.png` | Small table, names and values in separate columns | Pass |
@@ -27,6 +28,26 @@ images, expected values and tolerance.
 | `nutritionallabel-7.png` | Simple table with footnotes | Pass |
 | `nutritionallabel-8.png` | Two nutrient tables side by side | Pass |
 | `nutritionallabel-9.png` | US/Canada Nutrition Facts panel | Pass |
+| `nutritionallabel-10.png` | Britannia Nutri Choice Digestive Zero — Per 100 g & % RDA table | Pass |
+| `nutritionallabel-11.png` | Cadbury Oreo Original — Per 100 g dotted-leader list | Pass |
+| `nutritionallabel-12.png` | Lay's Magic Masala — Per 100 g table with dual-oil Saturated Fat | Pass |
+| `nutritionallabel-13.png` | Kurkure Masala Munch — Per 100 g table with dual-oil Saturated Fat | Pass |
+| `nutritionallabel-14.png` | Haldiram's Bhujia Sev — Per 100 g & % RDA table | Pass |
+| `nutritionallabel-15.png` | Maggi 2-Minute Masala Noodles — Per 100 g / Per Serve / % GDA table | Pass |
+| `nutritionallabel-16.png` | Knorr Thick Tomato Soup — Per 100 g / Per Serve / % RDA table | Pass |
+| `nutritionallabel-17.png` | Kellogg's Original Corn Flakes — Dense yellow 3-column table | Pass |
+| `nutritionallabel-18.png` | Quaker Rolled Oats — Per 100 g / Per Serve / % RDA table | Pass |
+| `nutritionallabel-19.png` | Bagrry's Crunchy Muesli — White-on-red 3-column table | Pass |
+| `nutritionallabel-20.png` | Cadbury Dairy Milk Silk Oreo — White-on-purple circle | Pass |
+| `nutritionallabel-21.png` | Pintola Crunchy Peanut Butter — Per 100 g & % RDA table | Pass |
+| `nutritionallabel-22.png` | Kissan Mixed Fruit Jam — Multi-column paragraph (`UNIT` in parens) | Pass |
+| `nutritionallabel-23.png` | Tropicana 100% Orange Juice — Per 100 ml & % RDA table | Pass |
+| `nutritionallabel-24.png` | Cadbury Bournvita — Per 100 g & % RDA table with vitamins | Pass |
+| `nutritionallabel-25.png` | Paper Boat Dry Fruit Chikki — Per 100 g table with `NMT` bounds | Pass |
+| `nutritionallabel-26.png` | Amul Taaza Toned Milk — Simple Per 100 g table | Pass |
+| `nutritionallabel-27.png` | Kissan Fresh Tomato Ketchup — Multi-column paragraph (`UNIT` in parens) | Pass |
+| `nutritionallabel-28.png` | Veeba Eggless Veg Mayonnaise — Per 100 g & % RDA table | Pass |
+| `nutritionallabel-29.png` | Pringles Scorchin' Red Hot Chilli — Table beside Ingredients list | Pass |
 
 The device test checks units and allows an absolute difference of 0.05 for
 exact values. The app displays one decimal place.
@@ -122,7 +143,27 @@ so they can be checked without a device.
 
 ## Running the tests locally (Windows)
 
-### Prerequisites
+### Quick start (persistent PowerShell scripts)
+
+Use the PowerShell scripts in [scripts/](../scripts/) to create a permanent
+local setup (JDK 21, Android SDK, `local.properties`, and the `ocr_test`
+Windows Android emulator) and run the OCR tests without temporary session
+directories:
+
+```powershell
+# 1. One-time persistent setup (installs JDK 21 + Android SDK + API 34 AVD under %LOCALAPPDATA%\Android)
+.\scripts\setup-android-env.ps1 -PersistUserEnv
+
+# 2. Run unit tests + boot emulator + run all ML Kit OCR tests + print summary + stop emulator
+.\scripts\run-ocr-tests.ps1
+```
+
+Useful options:
+- `.\scripts\run-ocr-tests.ps1 -SkipUnitTests -KeepEmulatorRunning` — iterate quickly without restarting the emulator.
+- `.\scripts\start-emulator.ps1 -ShowWindow -WithCamera` — launch the emulator with a visible window and emulated cameras for manual UI testing.
+- `.\scripts\stop-emulator.ps1` — cleanly shut down the emulator.
+
+### Prerequisites (manual setup)
 
 - **JDK 21.** Set `JAVA_HOME`, for example to Android Studio's bundled JDK
   (`C:\Program Files\Android\Android Studio\jbr`).

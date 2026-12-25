@@ -4,6 +4,8 @@
     <!-- Add these missing strings -->
     <string name="sample_image_for_text_recognition">Sample image with nutritional label</string>
     <string name="recognize_text">Recognize Text</string>
+    <string name="scan_label">Scan</string>
+    <string name="scanner_unavailable_fallback">Document scanner unavailable; using camera instead.</string>
     <string name="no_text_found">No text found in the image.</string>
     <string name="recognize_text_prompt">Press \'Recognize Text\' to analyze the image.</string>
 

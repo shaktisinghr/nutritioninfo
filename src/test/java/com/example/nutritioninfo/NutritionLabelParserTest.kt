@@ -71,4 +71,52 @@ class NutritionLabelParserTest {
         assertEquals(5.0, label.nutrients.getValue("Protein").value, 0.001)
         assertFalse(label.nutrients.containsKey("Fat"))
     }
+
+    @Test
+    fun parsesDottedLeadersMergedHeadersZeroNineAndSplitCells() {
+        val dotted = parse(
+            cell("(Per 100 g)", 180, 10),
+            cell("Energy...", 10, 40), cell(".483 kcal", 180, 40),
+            cell("Total Fat........ .19.6 g", 10, 60),
+            cell("Trans Fat.. ..0.:1g", 10, 80),
+            cell("Added Sugars", 10, 100), cell("09", 180, 100)
+        )
+        assertEquals(
+            mapOf("Energy" to 483.0, "Fat" to 19.6, "Trans Fat" to 0.1, "Added Sugars" to 0.0),
+            dotted
+        )
+
+        val mergedHeader = parse(
+            cell("Per Serve: 162.75 g", 10, 5),
+            LabelLine("Nutrition Information |Per 1009Per Servel", 10, 420, 25, 16),
+            cell("Energy (kcal)", 10, 50), cell("350", 260, 50), cell("45", 370, 50),
+            cell("Sodium (mg)", 10, 75), cell("3961", 260, 75), cell("505", 370, 75)
+        )
+        assertEquals(mapOf("Energy" to 350.0, "Sodium" to 3961.0), mergedHeader)
+
+        val splitCell = parse(
+            cell("Per 100 g", 200, 10),
+            cell("Total Fat", 10, 40), cell("33.2 g", 200, 40),
+            cell("14.9 g", 200, 62),
+            cell("Saturated Fat", 10, 78), cell("OR", 200, 78),
+            cell("7.6 g", 200, 94),
+            cell("Trans Fat", 10, 118), cell("0.1 g", 200, 118)
+        )
+        assertEquals(
+            mapOf("Fat" to 33.2, "Saturated Fat" to 14.9, "Trans Fat" to 0.1),
+            splitCell
+        )
+
+        val oneDecimalMisreadG = parse(
+            cell("Per 100 g", 180, 10),
+            cell("Total Fat", 10, 40), cell("19.6 g", 180, 40),
+            cell("Saturated FattyAcids", 10, 60), cell("9.7 g", 180, 60),
+            cell("Trans FattyAcids", 10, 80), cell("0.19", 180, 80),
+            cell("Protein", 10, 100), cell("5.49", 180, 100)
+        )
+        assertEquals(
+            mapOf("Fat" to 19.6, "Saturated Fat" to 9.7, "Trans Fat" to 0.1, "Protein" to 5.4),
+            oneDecimalMisreadG
+        )
+    }
 }

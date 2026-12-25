@@ -60,6 +60,13 @@
             android:text="@string/recognize_text" />
 
         <Button
+            android:id="@+id/scanLabelButton"
+            style="?android:attr/buttonBarButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/scan_label" />
+
+        <Button
             android:id="@+id/nextAssetButton"
             style="?android:attr/buttonBarButtonStyle"
             android:layout_width="wrap_content"

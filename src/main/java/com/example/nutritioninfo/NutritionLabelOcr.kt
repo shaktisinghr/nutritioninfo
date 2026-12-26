@@ -8,6 +8,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -48,6 +49,8 @@ internal object NutritionLabelOcr {
     private val recognizerLock = Any()
     @Volatile
     private var sharedRecognizer: TextRecognizer? = null
+    @Volatile
+    private var sharedDevanagariRecognizer: TextRecognizer? = null
 
     private fun getRecognizer(): TextRecognizer = synchronized(recognizerLock) {
         sharedRecognizer ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {
@@ -55,10 +58,20 @@ internal object NutritionLabelOcr {
         }
     }
 
+    private fun getDevanagariRecognizer(): TextRecognizer = synchronized(recognizerLock) {
+        sharedDevanagariRecognizer ?: TextRecognition.getClient(
+            DevanagariTextRecognizerOptions.Builder().build()
+        ).also {
+            sharedDevanagariRecognizer = it
+        }
+    }
+
     fun close() {
         synchronized(recognizerLock) {
             sharedRecognizer?.let { runCatching { it.close() } }
             sharedRecognizer = null
+            sharedDevanagariRecognizer?.let { runCatching { it.close() } }
+            sharedDevanagariRecognizer = null
         }
     }
 
@@ -74,49 +87,126 @@ internal object NutritionLabelOcr {
         val maxEdge = maxOf(bitmap.width, bitmap.height)
         val heights = narrowCellHeights(original)
 
-        if (heights.size >= 3 && maxEdge <= MAX_RETRY_EDGE) {
-            onStage?.invoke(OcrPassStage.ENHANCING)
-            val wide = scanScaled(recognizer, bitmap, rotation, 3f, 2f)
-            val parsed = NutritionLabelParser.parse(wide)
-            if (heights.count { it < 12 } < 3) {
-                return LabelRecognition(parsed, wide.text)
+        var best: LabelRecognition = when {
+            heights.size >= 3 && maxEdge <= MAX_RETRY_EDGE -> {
+                onStage?.invoke(OcrPassStage.ENHANCING)
+                val wide = scanScaled(recognizer, bitmap, rotation, 3f, 2f)
+                val parsed = NutritionLabelParser.parse(wide)
+                if (heights.count { it < 12 } < 3) {
+                    LabelRecognition(parsed, wide.text)
+                } else {
+                    // Taller glyphs help with tightly spaced rows, but can hide individual cells.
+                    val tall = scanScaled(recognizer, bitmap, rotation, 3f, 2.5f)
+                    val dense = NutritionLabelParser.parse(tall)
+                    val combined = dense.copy(nutrients = parsed.nutrients + dense.nutrients)
+                    val chosenText = if (dense.nutrients.size >= parsed.nutrients.size) tall.text else wide.text
+                    LabelRecognition(
+                        label = combined,
+                        text = chosenText,
+                        debugTranscript = "${wide.text}\n--- Taller scan ---\n${tall.text}"
+                    )
+                }
             }
-            // Taller glyphs help with tightly spaced rows, but can hide individual cells.
-            val tall = scanScaled(recognizer, bitmap, rotation, 3f, 2.5f)
-            val dense = NutritionLabelParser.parse(tall)
-            val combined = dense.copy(nutrients = parsed.nutrients + dense.nutrients)
-            val chosenText = if (dense.nutrients.size >= parsed.nutrients.size) tall.text else wide.text
-            return LabelRecognition(
-                label = combined,
-                text = chosenText,
-                debugTranscript = "${wide.text}\n--- Taller scan ---\n${tall.text}"
-            )
+            maxEdge <= MAX_UNIFORM_RETRY_EDGE &&
+                (condensedCellCount(original, bitmap.height) >= 3 || shouldRetryUniformUpscale(original, originalParsed)) -> {
+                onStage?.invoke(OcrPassStage.ENHANCING)
+                val widen = condensedCellCount(original, bitmap.height) >= 3 || dotLeaderPattern.containsMatchIn(original.text)
+                val (hScale, vScale) = if (widen) 2.4f to 1.5f else 2f to 2f
+                val upscaled = scanScaled(recognizer, bitmap, rotation, hScale, vScale)
+                val upscaledParsed = NutritionLabelParser.parse(upscaled)
+                val selection = selectBetterParse(original, originalParsed, upscaled, upscaledParsed)
+                LabelRecognition(
+                    label = selection.label,
+                    text = selection.chosenText,
+                    debugTranscript = "${original.text}\n--- Retry scan (${hScale}x${vScale}) ---\n${upscaled.text}"
+                )
+            }
+            maxEdge > MAX_UNIFORM_RETRY_EDGE && rotation == 0 -> {
+                tryRoiCropPass(recognizer, bitmap, original, originalParsed, onStage)
+                    ?: LabelRecognition(originalParsed, original.text)
+            }
+            else -> LabelRecognition(originalParsed, original.text)
         }
 
-        if (maxEdge <= MAX_UNIFORM_RETRY_EDGE &&
-            (condensedCellCount(original, bitmap.height) >= 3 || shouldRetryUniformUpscale(original, originalParsed))
-        ) {
+        // Low-plausibility fallback: contrast stretch (with auto-inversion for light-on-dark labels).
+        val bestReport = PlausibilityScorer.evaluate(best.label)
+        if (bestReport.isLowPlausibility && rotation == 0) {
             onStage?.invoke(OcrPassStage.ENHANCING)
-            val widen = condensedCellCount(original, bitmap.height) >= 3 || dotLeaderPattern.containsMatchIn(original.text)
-            val (hScale, vScale) = if (widen) 2.4f to 1.5f else 2f to 2f
-            val upscaled = scanScaled(recognizer, bitmap, rotation, hScale, vScale)
-            val upscaledParsed = NutritionLabelParser.parse(upscaled)
-            val selection = selectBetterParse(original, originalParsed, upscaled, upscaledParsed)
-            return LabelRecognition(
-                label = selection.label,
-                text = selection.chosenText,
-                debugTranscript = "${original.text}\n--- Retry scan (${hScale}x${vScale}) ---\n${upscaled.text}"
+            best = tryEnhancementPass(recognizer, bitmap, best, bestReport)
+        }
+
+        // Optional Devanagari (Hindi) fallback only when the Latin pipeline found fewer than 2 nutrients.
+        if (best.label.nutrients.size < 2) {
+            best = tryDevanagariFallback(bitmap, rotation, best)
+        }
+
+        return best
+    }
+
+    private suspend fun tryEnhancementPass(
+        recognizer: TextRecognizer,
+        bitmap: Bitmap,
+        currentBest: LabelRecognition,
+        currentReport: com.example.nutritioninfo.scoring.PlausibilityReport
+    ): LabelRecognition {
+        val enhanced = withContext(Dispatchers.Default) {
+            val invert = ImageEnhancer.isDarkBackground(bitmap)
+            ImageEnhancer.toEnhancedGrayscale(bitmap, invert)
+        }
+        val enhancedText = try {
+            recognizer.process(InputImage.fromBitmap(enhanced, 0)).await()
+        } catch (_: Exception) {
+            return currentBest
+        } finally {
+            enhanced.recycle()
+        }
+        val enhancedParsed = NutritionLabelParser.parse(enhancedText)
+        val enhancedReport = PlausibilityScorer.evaluate(enhancedParsed)
+        val currentGlitches = ocrGlitchPattern.findAll(currentBest.text.lowercase()).count()
+        val enhancedGlitches = ocrGlitchPattern.findAll(enhancedText.text.lowercase()).count()
+        val improves = when {
+            enhancedParsed.nutrients.isEmpty() -> false
+            enhancedReport.totalViolations < currentReport.totalViolations -> true
+            enhancedReport.totalViolations > currentReport.totalViolations -> false
+            enhancedParsed.nutrients.size > currentBest.label.nutrients.size -> true
+            enhancedParsed.nutrients.size < currentBest.label.nutrients.size -> false
+            else -> enhancedGlitches < currentGlitches
+        }
+        return if (improves) {
+            LabelRecognition(
+                label = enhancedParsed,
+                text = enhancedText.text,
+                debugTranscript = "${currentBest.debugTranscript}\n--- Enhanced scan ---\n${enhancedText.text}"
             )
+        } else {
+            currentBest
         }
+    }
 
-        // For larger camera/scanner images (> 1200 px), crop to the detected nutrition-table ROI
-        // and rescale based on measured glyph height when the first pass has small glyphs or low plausibility.
-        if (maxEdge > MAX_UNIFORM_RETRY_EDGE && rotation == 0) {
-            val roiResult = tryRoiCropPass(recognizer, bitmap, original, originalParsed, onStage)
-            if (roiResult != null) return roiResult
+    private suspend fun tryDevanagariFallback(
+        bitmap: Bitmap,
+        rotation: Int,
+        currentBest: LabelRecognition
+    ): LabelRecognition {
+        val devText = runCatching {
+            val devRecognizer = getDevanagariRecognizer()
+            devRecognizer.process(InputImage.fromBitmap(bitmap, rotation)).await()
+        }.getOrNull() ?: return currentBest
+
+        val devParsed = NutritionLabelParser.parse(devText)
+        val curReport = PlausibilityScorer.evaluate(currentBest.label)
+        val devReport = PlausibilityScorer.evaluate(devParsed)
+        return if (devParsed.nutrients.size > currentBest.label.nutrients.size ||
+            (devParsed.nutrients.size == currentBest.label.nutrients.size && devReport.score > curReport.score)
+        ) {
+            LabelRecognition(
+                label = devParsed,
+                text = devText.text,
+                debugTranscript = "${currentBest.debugTranscript}\n--- Devanagari scan ---\n${devText.text}"
+            )
+        } else {
+            currentBest
         }
-
-        return LabelRecognition(originalParsed, original.text)
     }
 
     private suspend fun scanScaled(

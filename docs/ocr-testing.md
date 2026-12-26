@@ -234,13 +234,19 @@ raw OCR text with `adb logcat -s NutritionInfo`.
 
 ### Adding a label image
 
-1. Put the image (`.jpg`, `.jpeg` or `.png`) in `samples/`.
-2. Add an entry under `images` in `expected_results.json`, using the image file
-   name. Put exact per-100 g values under `nutrients`. For values printed as a
-   maximum (for example `<0.5 g`), use `upperBounds`. Use the nutrient names and
-   units listed under `units`.
-3. Run the device tests. The test fails if an image has no entry, or an entry has
-   no image.
+1. Put the image (`.jpg`, `.jpeg` or `.png`) in `samples/tune/` (for active
+   heuristic development) or `samples/holdout/` (reserved for unbiased
+   generalisation checks).
+2. Add an entry under `images` in `samples/expected_results.json`, using the
+   relative path (for example `"tune/nutritionallabel-30.jpg"` or
+   `"holdout/nutritionallabel-31.jpg"`). Put exact per-100 g values under
+   `nutrients`. For values printed as a maximum (for example `<0.5 g`), use
+   `upperBounds`. Use the nutrient names and units listed under `units`.
+3. Update `samples/ocr_baseline.json` when intentionally expanding the baseline
+   pass counts.
+4. Run the device tests. The test fails if an image has no entry, or an entry
+   has no image. `SampleLabelOcrTest` logs per-nutrient exact-match % and MAE
+   separately for `tune`, `holdout`, and `overall`.
 
 ## Running the tests on GitHub Actions
 

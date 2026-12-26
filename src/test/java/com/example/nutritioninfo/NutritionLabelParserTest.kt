@@ -190,4 +190,45 @@ class NutritionLabelParserTest {
         assertTrue(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("trans fat 0.19"))
         assertTrue(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("carbohydrate 589"))
     }
+
+    @Test
+    fun prioritizesTableRoiOverMarketingCalloutsAndIgnoresIngredientsLines() {
+        val values = parse(
+            cell("0 g trans per pack!", 10, 5),
+            cell("Per 100 g", 200, 40),
+            cell("Energy", 10, 65), cell("480 kcal", 200, 65),
+            cell("Total Fat", 10, 85), cell("20.0 g", 200, 85),
+            cell("Trans Fat", 10, 105), cell("0.2 g", 200, 105),
+            cell("Carbohydrate", 10, 125), cell("65.0 g", 200, 125),
+            cell("Ingredients: potato, palm oil, salt 2 g, sugar 1 g", 10, 180)
+        )
+        assertEquals(0.2, values["Trans Fat"]!!, 0.001)
+        assertFalse("Ingredients prose line must not populate Salt", values.containsKey("Salt"))
+    }
+
+    @Test
+    fun parsesDevanagariNutritionTable() {
+        val values = parse(
+            cell("Per 100 g", 200, 10),
+            cell("ऊर्जा", 10, 35), cell("420 kcal", 200, 35),
+            cell("कुल वसा", 10, 55), cell("15.0 g", 200, 55),
+            cell("संतृप्त वसा", 10, 75), cell("6.0 g", 200, 75),
+            cell("कार्बोहाइड्रेट", 10, 95), cell("62.0 g", 200, 95),
+            cell("शर्करा", 10, 115), cell("12.0 g", 200, 115),
+            cell("प्रोटीन", 10, 135), cell("8.0 g", 200, 135),
+            cell("सोडियम", 10, 155), cell("300 mg", 200, 155)
+        )
+        assertEquals(
+            mapOf(
+                "Energy" to 420.0,
+                "Fat" to 15.0,
+                "Saturated Fat" to 6.0,
+                "Carbohydrate" to 62.0,
+                "Sugars" to 12.0,
+                "Protein" to 8.0,
+                "Sodium" to 300.0
+            ),
+            values
+        )
+    }
 }

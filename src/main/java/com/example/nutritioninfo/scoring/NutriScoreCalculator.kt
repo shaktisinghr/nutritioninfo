@@ -14,7 +14,8 @@ enum class NutriScoreGrade(val letter: String) {
 enum class FoodCategory {
     GENERAL_FOOD,
     BEVERAGE,
-    CHEESE
+    CHEESE,
+    FATS_OILS_NUTS
 }
 
 enum class AlgorithmVersion {
@@ -67,7 +68,8 @@ object NutriScoreCalculator {
         version: AlgorithmVersion = AlgorithmVersion.V2023,
         fruitVegPercent: Double? = null,
         isWater: Boolean = false,
-        hasNonNutritiveSweeteners: Boolean = false
+        hasNonNutritiveSweeteners: Boolean = false,
+        isRedMeat: Boolean = false
     ): ScoreResult {
         val typed = buildMap {
             for ((name, data) in nutrients) {
@@ -81,7 +83,8 @@ object NutriScoreCalculator {
             version = version,
             fruitVegPercent = fruitVegPercent,
             isWater = isWater,
-            hasNonNutritiveSweeteners = hasNonNutritiveSweeteners
+            hasNonNutritiveSweeteners = hasNonNutritiveSweeteners,
+            isRedMeat = isRedMeat
         )
     }
 
@@ -91,7 +94,8 @@ object NutriScoreCalculator {
         version: AlgorithmVersion = AlgorithmVersion.V2023,
         fruitVegPercent: Double? = null,
         isWater: Boolean = false,
-        hasNonNutritiveSweeteners: Boolean = false
+        hasNonNutritiveSweeteners: Boolean = false,
+        isRedMeat: Boolean = false
     ): ScoreResult {
         if (category == FoodCategory.BEVERAGE && isWater) {
             return ScoreResult.Computed(
@@ -110,6 +114,7 @@ object NutriScoreCalculator {
         val missing = buildList {
             if (Nutrient.ENERGY !in values) add(Nutrient.ENERGY)
             if (Nutrient.SUGARS !in values) add(Nutrient.SUGARS)
+            if (category == FoodCategory.FATS_OILS_NUTS && Nutrient.FAT !in values) add(Nutrient.FAT)
             if (Nutrient.SATURATED_FAT !in values) add(Nutrient.SATURATED_FAT)
             if (Nutrient.SODIUM !in values && Nutrient.SALT !in values) add(Nutrient.SODIUM)
         }
@@ -118,6 +123,7 @@ object NutriScoreCalculator {
         }
 
         val energyKj = values.getValue(Nutrient.ENERGY) * KCAL_TO_KJ
+        val totalFatG = values[Nutrient.FAT] ?: 0.0
         val sugarsG = values.getValue(Nutrient.SUGARS)
         val satFatG = values.getValue(Nutrient.SATURATED_FAT)
         val saltG = values[Nutrient.SALT] ?: (values.getValue(Nutrient.SODIUM) * SODIUM_MG_TO_SALT_G)
@@ -130,6 +136,7 @@ object NutriScoreCalculator {
             AlgorithmVersion.V2023 -> compute2023(
                 category = category,
                 energyKj = energyKj,
+                totalFatG = totalFatG,
                 sugarsG = sugarsG,
                 satFatG = satFatG,
                 saltG = saltG,
@@ -137,7 +144,8 @@ object NutriScoreCalculator {
                 proteinG = proteinG,
                 fvlPct = fvlPct,
                 excludesFruitVeg = fruitVegPercent == null,
-                hasNonNutritiveSweeteners = hasNonNutritiveSweeteners
+                hasNonNutritiveSweeteners = hasNonNutritiveSweeteners,
+                isRedMeat = isRedMeat
             )
             AlgorithmVersion.V2017 -> compute2017(
                 category = category,
@@ -156,6 +164,7 @@ object NutriScoreCalculator {
     private fun compute2023(
         category: FoodCategory,
         energyKj: Double,
+        totalFatG: Double,
         sugarsG: Double,
         satFatG: Double,
         saltG: Double,
@@ -163,49 +172,88 @@ object NutriScoreCalculator {
         proteinG: Double,
         fvlPct: Double,
         excludesFruitVeg: Boolean,
-        hasNonNutritiveSweeteners: Boolean
+        hasNonNutritiveSweeteners: Boolean,
+        isRedMeat: Boolean
     ): ScoreResult.Computed {
         val isBeverage = category == FoodCategory.BEVERAGE
+        val isFatsOils = category == FoodCategory.FATS_OILS_NUTS
+
+        val energySatKj = satFatG * 37.0
+        val satFatRatioPct = if (totalFatG > 0.0) (satFatG / totalFatG) * 100.0 else 0.0
+
         val energyPts = if (isBeverage) beverageEnergyPoints2023(energyKj) else foodEnergyPoints(energyKj)
+        val energySatPts = if (isFatsOils) fatsOilsEnergyFromSaturatesPoints2023(energySatKj) else 0
+        val satFatRatioPts = if (isFatsOils) fatsOilsSatFatRatioPoints2023(satFatRatioPct) else 0
         val sugarPts = if (isBeverage) beverageSugarPoints2023(sugarsG) else foodSugarPoints2023(sugarsG)
-        val satFatPts = saturatedFatPoints(satFatG)
+        val satFatPts = if (isFatsOils) 0 else saturatedFatPoints(satFatG)
         val saltPts = saltPoints2023(saltG)
         val sweetenerPts = if (isBeverage && hasNonNutritiveSweeteners) 4 else 0
 
-        val negativePoints = energyPts + sugarPts + satFatPts + saltPts + sweetenerPts
+        val negativePoints = if (isFatsOils) {
+            energySatPts + satFatRatioPts + sugarPts + saltPts
+        } else {
+            energyPts + sugarPts + satFatPts + saltPts + sweetenerPts
+        }
 
         val fibrePts = fibrePoints2023(fibreG)
-        val proteinPts = if (isBeverage) beverageProteinPoints2023(proteinG) else foodProteinPoints2023(proteinG)
+        val rawProteinPts = if (isBeverage) beverageProteinPoints2023(proteinG) else foodProteinPoints2023(proteinG)
+        val proteinPts = if (category == FoodCategory.GENERAL_FOOD && isRedMeat) {
+            minOf(rawProteinPts, 2)
+        } else {
+            rawProteinPts
+        }
         val fvlPts = if (isBeverage) beverageFvlPoints2023(fvlPct) else foodFvlPoints(fvlPct)
 
-        // 2023 general-foods protein cap: protein points are excluded when N >= 11 (except cheese & beverages).
-        val proteinCapped = category == FoodCategory.GENERAL_FOOD && negativePoints >= 11 && proteinPts > 0
-        val effectiveProteinPts = if (category == FoodCategory.GENERAL_FOOD && negativePoints >= 11) 0 else proteinPts
+        // 2023 protein caps: excluded when N >= 11 for general foods, or N >= 7 for fats/oils/nuts.
+        val proteinCapThreshold = when (category) {
+            FoodCategory.GENERAL_FOOD -> 11
+            FoodCategory.FATS_OILS_NUTS -> 7
+            FoodCategory.CHEESE, FoodCategory.BEVERAGE -> Int.MAX_VALUE
+        }
+        val proteinCapped = negativePoints >= proteinCapThreshold && proteinPts > 0
+        val effectiveProteinPts = if (negativePoints >= proteinCapThreshold) 0 else proteinPts
         val positivePoints = fibrePts + effectiveProteinPts + fvlPts
         val totalScore = negativePoints - positivePoints
 
-        val grade = if (isBeverage) {
-            // Only water can be grade A in the 2023 beverage algorithm.
-            when {
-                totalScore <= 2 -> NutriScoreGrade.B
-                totalScore <= 6 -> NutriScoreGrade.C
-                totalScore <= 9 -> NutriScoreGrade.D
-                else -> NutriScoreGrade.E
+        val grade = when (category) {
+            FoodCategory.BEVERAGE -> {
+                // Only water can be grade A in the 2023 beverage algorithm.
+                when {
+                    totalScore <= 2 -> NutriScoreGrade.B
+                    totalScore <= 6 -> NutriScoreGrade.C
+                    totalScore <= 9 -> NutriScoreGrade.D
+                    else -> NutriScoreGrade.E
+                }
             }
-        } else {
-            when {
-                totalScore <= 0 -> NutriScoreGrade.A
-                totalScore <= 2 -> NutriScoreGrade.B
-                totalScore <= 10 -> NutriScoreGrade.C
-                totalScore <= 18 -> NutriScoreGrade.D
-                else -> NutriScoreGrade.E
+            FoodCategory.FATS_OILS_NUTS -> {
+                when {
+                    totalScore <= -6 -> NutriScoreGrade.A
+                    totalScore <= 2 -> NutriScoreGrade.B
+                    totalScore <= 10 -> NutriScoreGrade.C
+                    totalScore <= 18 -> NutriScoreGrade.D
+                    else -> NutriScoreGrade.E
+                }
+            }
+            FoodCategory.GENERAL_FOOD, FoodCategory.CHEESE -> {
+                when {
+                    totalScore <= 0 -> NutriScoreGrade.A
+                    totalScore <= 2 -> NutriScoreGrade.B
+                    totalScore <= 10 -> NutriScoreGrade.C
+                    totalScore <= 18 -> NutriScoreGrade.D
+                    else -> NutriScoreGrade.E
+                }
             }
         }
 
         val breakdown = buildList {
-            if (energyPts > 0) add(ScoreComponent("Energy", energyPts, isNegative = true))
+            if (isFatsOils) {
+                if (energySatPts > 0) add(ScoreComponent("Energy (Sat.)", energySatPts, isNegative = true))
+                if (satFatRatioPts > 0) add(ScoreComponent("Sat./Fat Ratio", satFatRatioPts, isNegative = true))
+            } else {
+                if (energyPts > 0) add(ScoreComponent("Energy", energyPts, isNegative = true))
+            }
             if (sugarPts > 0) add(ScoreComponent("Sugars", sugarPts, isNegative = true))
-            if (satFatPts > 0) add(ScoreComponent("Sat. Fat", satFatPts, isNegative = true))
+            if (!isFatsOils && satFatPts > 0) add(ScoreComponent("Sat. Fat", satFatPts, isNegative = true))
             if (saltPts > 0) add(ScoreComponent("Salt", saltPts, isNegative = true))
             if (sweetenerPts > 0) add(ScoreComponent("Sweeteners", sweetenerPts, isNegative = true))
             if (fibrePts > 0) add(ScoreComponent("Fibre", -fibrePts, isNegative = false))
@@ -353,6 +401,22 @@ object NutriScoreCalculator {
         pct > 60.0 -> 2
         pct > 40.0 -> 1
         else -> 0
+    }
+
+    // --- 2023 fats, oils, nuts & seeds point tables ---
+
+    internal fun fatsOilsEnergyFromSaturatesPoints2023(kj: Double): Int = thresholdPoints(
+        kj,
+        doubleArrayOf(120.0, 240.0, 360.0, 480.0, 600.0, 720.0, 840.0, 960.0, 1080.0, 1200.0)
+    )
+
+    internal fun fatsOilsSatFatRatioPoints2023(ratioPct: Double): Int {
+        val thresholds = doubleArrayOf(10.0, 16.0, 22.0, 28.0, 34.0, 40.0, 46.0, 52.0, 58.0, 64.0)
+        var pts = 0
+        for (t in thresholds) {
+            if (ratioPct >= t) pts++ else break
+        }
+        return pts
     }
 
     // --- 2023 beverage point tables ---

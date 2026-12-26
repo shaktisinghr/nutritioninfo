@@ -75,33 +75,75 @@ jobs:
           disable-animations: true
           script: ./gradlew --no-daemon connectedDebugAndroidTest
 
-      - name: Publish OCR test summary
+      - name: Publish OCR test summary and check baseline
         if: always()
         run: |
-          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
-          import glob, xml.etree.ElementTree as ET
+          python3 - <<'EOF'
+          import glob, json, os, sys, xml.etree.ElementTree as ET
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          out = open(summary_path, "a", encoding="utf-8") if summary_path else sys.stdout
           files = sorted(glob.glob("build/outputs/androidTest-results/connected/debug/TEST-*.xml"))
           if not files:
-              print("No Android instrumentation test XML reports found.")
-          else:
-              passed = failed = 0
-              rows = []
-              for f in files:
-                  root = ET.parse(f).getroot()
-                  for tc in root.findall("testcase"):
-                      name = tc.attrib.get("name", "unknown")
-                      t = tc.attrib.get("time", "0")
-                      if tc.find("failure") is not None:
-                          failed += 1
-                          rows.append((name, "FAIL", t))
-                      else:
-                          passed += 1
-                          rows.append((name, "PASS", t))
-              print(f"## OCR Device Test Summary: {passed}/{passed + failed} passed\n")
-              print("| Test | Status | Time (s) |")
-              print("|---|---|---|")
-              for name, status, t in sorted(rows):
-                  print(f"| `{name}` | {status} | {t} |")
+              out.write("No Android instrumentation test XML reports found.\n")
+              if out is not sys.stdout:
+                  out.close()
+              sys.exit(0)
+
+          splits = {"tune": [], "holdout": [], "other": []}
+          for f in files:
+              root = ET.parse(f).getroot()
+              for tc in root.findall("testcase"):
+                  name = tc.attrib.get("name", "unknown")
+                  t = tc.attrib.get("time", "0")
+                  status = "FAIL" if tc.find("failure") is not None else "PASS"
+                  if "[holdout/" in name:
+                      splits["holdout"].append((name, status, t))
+                  elif "[tune/" in name:
+                      splits["tune"].append((name, status, t))
+                  else:
+                      splits["other"].append((name, status, t))
+
+          total_pass = sum(1 for rows in splits.values() for _, s, _ in rows if s == "PASS")
+          total_all = sum(len(rows) for rows in splits.values())
+          out.write(f"## OCR Device Test Summary: {total_pass}/{total_all} passed\n\n")
+
+          for split_name in ("tune", "holdout", "other"):
+              rows = sorted(splits[split_name])
+              if not rows:
+                  continue
+              passed = sum(1 for _, s, _ in rows if s == "PASS")
+              pct = (100.0 * passed / len(rows)) if rows else 0.0
+              out.write(f"### {split_name.capitalize()} ({passed}/{len(rows)}, {pct:.1f}%)\n\n")
+              out.write("| Test | Status | Time (s) |\n|---|---|---|\n")
+              for name, status, t in rows:
+                  out.write(f"| `{name}` | {status} | {t} |\n")
+              out.write("\n")
+
+          regressed = False
+          baseline_file = "samples/ocr_baseline.json"
+          if os.path.exists(baseline_file):
+              with open(baseline_file, "r", encoding="utf-8") as bf:
+                  baseline = json.load(bf)
+              out.write("### Baseline Regression Check\n\n")
+              for split_name, cfg in baseline.get("splits", {}).items():
+                  expected_pass = cfg.get("expectedPass", 0)
+                  actual_pass = sum(1 for _, s, _ in splits.get(split_name, []) if s == "PASS")
+                  ok = actual_pass >= expected_pass
+                  if not ok:
+                      regressed = True
+                  out.write(f"- **{split_name}**: {actual_pass}/{len(splits.get(split_name, []))} (baseline >= {expected_pass}) — {'OK' if ok else 'REGRESSED'}\n")
+              overall_expected = baseline.get("overall", {}).get("expectedPass", 0)
+              overall_ok = total_pass >= overall_expected
+              if not overall_ok:
+                  regressed = True
+              out.write(f"- **overall**: {total_pass}/{total_all} (baseline >= {overall_expected}) — {'OK' if overall_ok else 'REGRESSED'}\n")
+
+          if out is not sys.stdout:
+              out.close()
+          if regressed:
+              print("OCR test results regressed below samples/ocr_baseline.json", file=sys.stderr)
+              sys.exit(1)
           EOF
 
       - name: Upload test and lint reports

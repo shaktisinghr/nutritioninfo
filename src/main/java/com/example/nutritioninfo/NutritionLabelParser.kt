@@ -3,6 +3,7 @@ package com.example.nutritioninfo
 import android.util.Log
 import com.example.nutritioninfo.model.LabelBasis
 import com.example.nutritioninfo.model.NutrientSource
+import com.example.nutritioninfo.scoring.IngredientsFvlParser
 import com.example.nutritioninfo.scoring.PlausibilityScorer
 import com.google.mlkit.vision.text.Text
 import kotlin.math.abs
@@ -13,7 +14,8 @@ data class ParsedLabel(
     val nutrients: Map<String, NutrientData>,
     val isLiquid: Boolean,
     val basis: LabelBasis = if (isLiquid) LabelBasis.PER_100ML else LabelBasis.PER_100G,
-    val servingSizeGrams: Double? = null
+    val servingSizeGrams: Double? = null,
+    val detectedFruitVegPercent: Double? = null
 )
 
 internal data class LabelElement(
@@ -67,6 +69,7 @@ internal object NutritionLabelParser {
     private val energyFromFat = Regex("""energy\s*from\s*fat""")
     private val includes = Regex("""\bincludes\s+(\d+(?:[.,]\d+)?)\s*g\s+added sugars?\b""")
     private val orDivider = Regex("""\bor\b""")
+    private val ingredientsProse = Regex("""^\s*ingredients\b|\bingredients\s*:""")
 
     fun parse(result: Text): ParsedLabel {
         if (BuildConfig.DEBUG) {
@@ -114,21 +117,24 @@ internal object NutritionLabelParser {
         val chosenBasis: LabelBasis
         val chosenServing: Double?
 
+        val detectedFvl = IngredientsFvlParser.extractFruitVegPercent(text)
+
         if (paragraphNutrients != null && tableNutrients.isNotEmpty()) {
             val paraLabel = buildLabelWithDerivedSodium(
                 paragraphNutrients,
                 liquid,
                 if (liquid) LabelBasis.PER_100ML else LabelBasis.PER_100G,
-                null
+                null,
+                detectedFvl
             )
             val tableLabel = buildLabelWithDerivedSodium(
                 tableNutrients,
                 liquid,
                 tableResult.basis,
-                tableResult.servingSize
+                tableResult.servingSize,
+                detectedFvl
             )
-            val best = PlausibilityScorer.chooseBetter(tableLabel, paraLabel)
-            return best
+            return PlausibilityScorer.chooseBetter(tableLabel, paraLabel)
         } else if (paragraphNutrients != null) {
             chosenNutrients = paragraphNutrients
             chosenBasis = if (liquid) LabelBasis.PER_100ML else LabelBasis.PER_100G
@@ -139,14 +145,15 @@ internal object NutritionLabelParser {
             chosenServing = tableResult.servingSize
         }
 
-        return buildLabelWithDerivedSodium(chosenNutrients, liquid, chosenBasis, chosenServing)
+        return buildLabelWithDerivedSodium(chosenNutrients, liquid, chosenBasis, chosenServing, detectedFvl)
     }
 
     private fun buildLabelWithDerivedSodium(
         nutrients: MutableMap<String, NutrientData>,
         isLiquid: Boolean,
         basis: LabelBasis,
-        servingSizeGrams: Double?
+        servingSizeGrams: Double?,
+        detectedFruitVegPercent: Double?
     ): ParsedLabel {
         nutrients["Salt"]?.let { salt ->
             nutrients.putIfAbsent(
@@ -154,7 +161,7 @@ internal object NutritionLabelParser {
                 NutrientData("Sodium", salt.value * 400.0, "mg", salt.source, salt.confidence)
             )
         }
-        return ParsedLabel(nutrients, isLiquid, basis, servingSizeGrams)
+        return ParsedLabel(nutrients, isLiquid, basis, servingSizeGrams, detectedFruitVegPercent)
     }
 
     /**
@@ -306,7 +313,8 @@ internal object NutritionLabelParser {
         val grouped = rows(lines.map { it.copy(text = normalize(it.text)) })
         val analyzed = grouped.mapIndexed { idx, row ->
             val source = row.joinToString(" ") { it.text }
-            val names = if (energyFromFat.containsMatchIn(source)) {
+            val isIngredientsLine = ingredientsProse.containsMatchIn(source)
+            val names = if (energyFromFat.containsMatchIn(source) || isIngredientsLine) {
                 emptyList()
             } else {
                 labels.findIn(source).ifEmpty {
@@ -323,11 +331,45 @@ internal object NutritionLabelParser {
         val unmatchedNameRows = mutableListOf<Pair<AnalyzedRow, NutrientLabel>>()
         val headerY = header?.centerY ?: Int.MIN_VALUE
 
-        for (row in analyzed) {
+        // Identify the primary nutrition-table ROI from rows that have a nutrient label
+        // AND a column-aligned numeric reading below the header. Process ROI rows first so
+        // marketing callouts ("0g trans fat", "low salt") or side prose cannot steal slots.
+        val anchorRows = analyzed.filter { row ->
+            row.centerY > headerY &&
+                row.names.isNotEmpty() &&
+                row.names.any { !it.isAmbiguous } &&
+                row.values.isNotEmpty() &&
+                pickColumnReading(row.values.values, header, serve) != null
+        }
+        val roiTopY = if (anchorRows.size >= 2) {
+            anchorRows.minOf { it.centerY } - anchorRows.maxOf { it.height }
+        } else {
+            Int.MIN_VALUE
+        }
+        val roiBottomY = if (anchorRows.size >= 2) {
+            anchorRows.maxOf { it.centerY } + anchorRows.maxOf { it.height }
+        } else {
+            Int.MAX_VALUE
+        }
+
+        val prioritizedRows = analyzed.sortedWith(
+            compareBy<AnalyzedRow>(
+                { !(it.centerY in roiTopY..roiBottomY) },
+                { it.centerY <= headerY },
+                { it.index }
+            )
+        )
+
+        for (row in prioritizedRows) {
             if (row.names.isEmpty()) continue
             val included = includes.find(row.source)?.groups?.get(1)?.range?.first
             row.names.forEachIndexed { index, name ->
                 if (name.name in readings) return@forEachIndexed
+                // Avoid letting an ambiguous keyword ("trans", "carbo", "sal") outside the table ROI
+                // populate a nutrient slot from stray marketing/prose lines.
+                if (name.isAmbiguous && anchorRows.size >= 2 && row.centerY !in roiTopY..roiBottomY) {
+                    return@forEachIndexed
+                }
                 val end = row.names.getOrNull(index + 1)?.start ?: row.source.length
                 val candidates = row.values.filterKeys {
                     if (name.name == "Added Sugars" && included != null) it == included else it in name.end until end

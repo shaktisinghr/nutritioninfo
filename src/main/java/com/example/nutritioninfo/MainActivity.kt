@@ -194,14 +194,16 @@ class MainActivity : AppCompatActivity() {
         viewBinding.closeCameraButton.setOnClickListener { closeCameraMode() }
 
         viewBinding.addNutrientButton.setOnClickListener { showAddNutrientPickerDialog() }
+        viewBinding.fvlPercentButton.setOnClickListener { showFruitVegPercentDialog() }
 
         viewBinding.categoryChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             if (updatingCategoryChips) return@setOnCheckedStateChangeListener
             val selected = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            val category = if (selected == R.id.chipBeverage) {
-                FoodCategory.BEVERAGE
-            } else {
-                FoodCategory.GENERAL_FOOD
+            val category = when (selected) {
+                R.id.chipBeverage -> FoodCategory.BEVERAGE
+                R.id.chipCheese -> FoodCategory.CHEESE
+                R.id.chipFatsOils -> FoodCategory.FATS_OILS_NUTS
+                else -> FoodCategory.GENERAL_FOOD
             }
             viewModel.setCategoryOverride(category)
         }
@@ -432,9 +434,25 @@ class MainActivity : AppCompatActivity() {
 
         // Category toggle chips
         updatingCategoryChips = true
-        viewBinding.chipFood.isChecked = state.effectiveCategory != FoodCategory.BEVERAGE
+        viewBinding.chipFood.isChecked = state.effectiveCategory == FoodCategory.GENERAL_FOOD
         viewBinding.chipBeverage.isChecked = state.effectiveCategory == FoodCategory.BEVERAGE
+        viewBinding.chipCheese.isChecked = state.effectiveCategory == FoodCategory.CHEESE
+        viewBinding.chipFatsOils.isChecked = state.effectiveCategory == FoodCategory.FATS_OILS_NUTS
         updatingCategoryChips = false
+
+        // Fruit / Veg / Legume % button text
+        val fvl = state.effectiveFruitVegPercent
+        viewBinding.fvlPercentButton.text = when {
+            fvl == null -> getString(R.string.fvl_set_button)
+            state.fruitVegOverridden -> getString(
+                R.string.fvl_edited_format,
+                String.format(Locale.getDefault(), "%.1f", fvl).trimEnd('0').trimEnd('.')
+            )
+            else -> getString(
+                R.string.fvl_detected_format,
+                String.format(Locale.getDefault(), "%.1f", fvl).trimEnd('0').trimEnd('.')
+            )
+        }
 
         // Score card
         viewBinding.scoreCard.visibility = View.VISIBLE
@@ -476,7 +494,12 @@ class MainActivity : AppCompatActivity() {
                     append(parts.joinToString(" · "))
                     if (scoreResult.proteinCapped) {
                         if (isNotEmpty()) append("\n")
-                        append(getString(R.string.score_protein_capped_note))
+                        val capNoteRes = if (scoreResult.category == FoodCategory.FATS_OILS_NUTS) {
+                            R.string.score_protein_capped_fats_note
+                        } else {
+                            R.string.score_protein_capped_note
+                        }
+                        append(getString(capNoteRes))
                     }
                 }
                 viewBinding.scoreBreakdownText.visibility = if (breakdownLine.isNotEmpty()) View.VISIBLE else View.GONE
@@ -694,6 +717,41 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+    }
+
+    private fun showFruitVegPercentDialog() {
+        val currentResult = viewModel.uiState.value as? ScanUiState.Result ?: return
+        val currentPct = currentResult.effectiveFruitVegPercent
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = getString(R.string.fvl_dialog_hint)
+            if (currentPct != null) {
+                setText(String.format(Locale.US, "%.1f", currentPct).trimEnd('0').trimEnd('.'))
+                setSelection(text.length)
+            }
+        }
+        val container = FrameLayout(this).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.fvl_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val parsed = input.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                if (parsed != null && parsed in 0.0..100.0) {
+                    viewModel.setFruitVegPercent(parsed)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+
+        if (currentPct != null) {
+            builder.setNeutralButton(R.string.remove) { _, _ ->
+                viewModel.setFruitVegPercent(null)
+            }
+        }
+        builder.show()
     }
 
     private fun showEditNutrientDialog(nutrient: Nutrient, currentValue: Double?) {

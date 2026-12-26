@@ -198,4 +198,113 @@ class NutriScoreCalculatorTest {
         assertEquals(TrafficLightLevel.HIGH, TrafficLightEvaluator.evaluate(Nutrient.SODIUM, 700.0, isLiquid = false))
         assertEquals(TrafficLightLevel.LOW, TrafficLightEvaluator.evaluate(Nutrient.SALT, 0.2, isLiquid = false))
     }
+
+    @Test
+    fun fatsOilsNutsThresholdsAndGradeForOliveOilVsButter() {
+        // Energy from saturates thresholds: >120 -> 1, >240 -> 2, ..., >1200 -> 10
+        assertEquals(0, NutriScoreCalculator.fatsOilsEnergyFromSaturatesPoints2023(120.0))
+        assertEquals(1, NutriScoreCalculator.fatsOilsEnergyFromSaturatesPoints2023(121.0))
+        assertEquals(10, NutriScoreCalculator.fatsOilsEnergyFromSaturatesPoints2023(1201.0))
+
+        // Sat/Total fat ratio thresholds: >=10 -> 1, >=16 -> 2, ..., >=64 -> 10
+        assertEquals(0, NutriScoreCalculator.fatsOilsSatFatRatioPoints2023(9.9))
+        assertEquals(1, NutriScoreCalculator.fatsOilsSatFatRatioPoints2023(10.0))
+        assertEquals(10, NutriScoreCalculator.fatsOilsSatFatRatioPoints2023(64.0))
+
+        // Olive oil: fat=100g, satFat=14g (energySat=518 kJ -> 4 pts, ratio=14% -> 1 pt), sugars=0, salt=0
+        // N=5 (<7), FVL=0 => score=5 -> C; with FVL=100% (5 pts) => score=0 -> B
+        val oliveOil = NutriScoreCalculator.calculate(
+            values = mapOf(
+                Nutrient.ENERGY to 884.0,
+                Nutrient.FAT to 100.0,
+                Nutrient.SATURATED_FAT to 14.0,
+                Nutrient.SUGARS to 0.0,
+                Nutrient.SALT to 0.0
+            ),
+            category = FoodCategory.FATS_OILS_NUTS,
+            fruitVegPercent = 100.0
+        ) as ScoreResult.Computed
+        assertEquals(5, oliveOil.negativePoints)
+        assertEquals(5, oliveOil.positivePoints)
+        assertEquals(0, oliveOil.score)
+        assertEquals(NutriScoreGrade.B, oliveOil.grade)
+        assertFalse(oliveOil.proteinCapped)
+
+        // Butter: fat=81g, satFat=51g (energySat=1887 kJ -> 10 pts, ratio=62.96% -> 9 pts), sugars=0.1, salt=0.03
+        // N=19 (>=7, so protein capped) => score=19 -> E
+        val butter = NutriScoreCalculator.calculate(
+            values = mapOf(
+                Nutrient.ENERGY to 717.0,
+                Nutrient.FAT to 81.0,
+                Nutrient.SATURATED_FAT to 51.0,
+                Nutrient.SUGARS to 0.1,
+                Nutrient.SALT to 0.03,
+                Nutrient.PROTEIN to 0.9
+            ),
+            category = FoodCategory.FATS_OILS_NUTS
+        ) as ScoreResult.Computed
+        assertEquals(19, butter.negativePoints)
+        assertEquals(19, butter.score)
+        assertEquals(NutriScoreGrade.E, butter.grade)
+    }
+
+    @Test
+    fun fatsOilsNutsRequiresTotalFatAndCapsProteinAtSeven() {
+        val missingFat = NutriScoreCalculator.calculate(
+            values = mapOf(
+                Nutrient.ENERGY to 600.0,
+                Nutrient.SATURATED_FAT to 10.0,
+                Nutrient.SUGARS to 2.0,
+                Nutrient.SALT to 0.1
+            ),
+            category = FoodCategory.FATS_OILS_NUTS
+        )
+        assertTrue(missingFat is ScoreResult.InsufficientData)
+        assertTrue((missingFat as ScoreResult.InsufficientData).missingNutrients.contains(Nutrient.FAT))
+
+        // N = 7 -> protein must be capped for FATS_OILS_NUTS
+        val capped = NutriScoreCalculator.calculate(
+            values = mapOf(
+                Nutrient.ENERGY to 600.0,
+                Nutrient.FAT to 50.0,
+                Nutrient.SATURATED_FAT to 12.0, // energySat=444 -> 3 pts, ratio=24% -> 3 pts
+                Nutrient.SUGARS to 4.0,         // 1 pt (N=7)
+                Nutrient.SALT to 0.0,
+                Nutrient.PROTEIN to 20.0        // 7 pts -> must be capped!
+            ),
+            category = FoodCategory.FATS_OILS_NUTS
+        ) as ScoreResult.Computed
+        assertEquals(7, capped.negativePoints)
+        assertTrue(capped.proteinCapped)
+        assertEquals(0, capped.positivePoints)
+    }
+
+    @Test
+    fun redMeatCapsProteinPointsAtTwoIn2023GeneralFood() {
+        val regular = NutriScoreCalculator.calculate(
+            values = mapOf(
+                Nutrient.ENERGY to 200.0,       // ~837 kJ -> 2 pts
+                Nutrient.SUGARS to 0.0,
+                Nutrient.SATURATED_FAT to 2.5,  // 2 pts
+                Nutrient.SALT to 0.1,
+                Nutrient.PROTEIN to 22.0        // 7 pts
+            ),
+            category = FoodCategory.GENERAL_FOOD,
+            isRedMeat = false
+        ) as ScoreResult.Computed
+        assertEquals(7, regular.positivePoints)
+
+        val redMeat = NutriScoreCalculator.calculate(
+            values = mapOf(
+                Nutrient.ENERGY to 200.0,
+                Nutrient.SUGARS to 0.0,
+                Nutrient.SATURATED_FAT to 2.5,
+                Nutrient.SALT to 0.1,
+                Nutrient.PROTEIN to 22.0        // capped at 2 pts for red meat!
+            ),
+            category = FoodCategory.GENERAL_FOOD,
+            isRedMeat = true
+        ) as ScoreResult.Computed
+        assertEquals(2, redMeat.positivePoints)
+    }
 }

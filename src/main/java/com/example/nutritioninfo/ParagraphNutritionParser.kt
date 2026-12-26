@@ -11,12 +11,16 @@ internal object ParagraphNutritionParser {
     private val trailingUnitValueAny = Regex("""^\s*[:=\-]?\s*(\d+(?:[.,]\d+)?)\s*(kcal|kj|mg|g)\b""", RegexOption.IGNORE_CASE)
     private val bareValueDot = Regex("""^\s*[:=\-]?\s*(\d+(?:\.\d+)?)(?!\d)(?!\s*%)""")
     private val bareValueAny = Regex("""^\s*[:=\-]?\s*(\d+(?:[.,]\d+)?)(?!\d)(?!\s*%)""")
+    private val ingredientsLine = Regex("""^\s*ingredients\b|\bingredients\s*:""", RegexOption.IGNORE_CASE)
 
     fun parse(text: String, keywords: Map<String, List<String>> = nutrientKeywords): Map<String, NutrientData>? {
         if (!per100Regex.containsMatchIn(text)) return null
 
         val matcher = if (keywords === nutrientKeywords) NutrientLabels.DEFAULT else NutrientLabels(keywords)
-        val cleaned = text.replace(nonUnitParen, " ")
+        val filteredText = text.lines()
+            .filterNot { ingredientsLine.containsMatchIn(it) }
+            .joinToString("\n")
+        val cleaned = filteredText.replace(nonUnitParen, " ")
         if (cleaned.lines().none { matcher.findIn(it).size >= 2 }) return null
 
         val usesDotDecimals = dotDecimalRegex.containsMatchIn(cleaned)

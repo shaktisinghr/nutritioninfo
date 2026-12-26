@@ -29,16 +29,22 @@ internal object ImageLoader {
     const val DEFAULT_OCR_MAX_EDGE = 2400
 
     suspend fun listSampleAssets(assets: AssetManager): List<String> = withContext(Dispatchers.IO) {
-        try {
-            assets.list("").orEmpty()
-                .filter {
-                    val lower = it.lowercase(Locale.ROOT)
-                    lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")
+        val dirs = listOf("", "tune", "holdout")
+        buildList {
+            for (dir in dirs) {
+                try {
+                    val entries = assets.list(dir).orEmpty()
+                    for (entry in entries) {
+                        val lower = entry.lowercase(Locale.ROOT)
+                        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")) {
+                            add(if (dir.isEmpty()) entry else "$dir/$entry")
+                        }
+                    }
+                } catch (_: IOException) {
+                    // Ignore missing optional directories.
                 }
-                .sorted()
-        } catch (_: IOException) {
-            emptyList()
-        }
+            }
+        }.sorted()
     }
 
     suspend fun decodeUri(

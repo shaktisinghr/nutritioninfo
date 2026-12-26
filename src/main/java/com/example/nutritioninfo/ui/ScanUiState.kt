@@ -43,6 +43,8 @@ internal sealed interface ScanUiState {
         val effectiveCategory: FoodCategory,
         val categoryOverridden: Boolean,
         val plausibility: PlausibilityReport,
+        val effectiveFruitVegPercent: Double? = null,
+        val fruitVegOverridden: Boolean = false,
         val aiRefined: Boolean = false,
         val aiInProgress: Boolean = false
     ) : ScanUiState

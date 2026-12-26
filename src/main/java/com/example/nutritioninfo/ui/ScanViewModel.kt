@@ -319,12 +319,14 @@ internal class ScanViewModel(
         }
         val updatedLabel = current.label.copy(nutrients = updatedMap)
         val override = if (current.categoryOverridden) current.effectiveCategory else null
+        val fvlOverride = if (current.fruitVegOverridden) current.effectiveFruitVegPercent else null
         _uiState.value = buildResultState(
             requestId = current.requestId,
             preview = current.preview,
             sourceLabel = current.sourceLabel,
             label = updatedLabel,
             categoryOverride = override,
+            fruitVegOverride = fvlOverride,
             aiRefined = current.aiRefined,
             aiInProgress = current.aiInProgress
         )
@@ -332,12 +334,30 @@ internal class ScanViewModel(
 
     fun setCategoryOverride(category: FoodCategory) {
         val current = _uiState.value as? ScanUiState.Result ?: return
+        val fvlOverride = if (current.fruitVegOverridden) current.effectiveFruitVegPercent else null
         _uiState.value = buildResultState(
             requestId = current.requestId,
             preview = current.preview,
             sourceLabel = current.sourceLabel,
             label = current.label,
             categoryOverride = category,
+            fruitVegOverride = fvlOverride,
+            aiRefined = current.aiRefined,
+            aiInProgress = current.aiInProgress
+        )
+    }
+
+    fun setFruitVegPercent(percent: Double?) {
+        val current = _uiState.value as? ScanUiState.Result ?: return
+        val override = if (current.categoryOverridden) current.effectiveCategory else null
+        val clamped = percent?.coerceIn(0.0, 100.0)
+        _uiState.value = buildResultState(
+            requestId = current.requestId,
+            preview = current.preview,
+            sourceLabel = current.sourceLabel,
+            label = current.label,
+            categoryOverride = override,
+            fruitVegOverride = clamped,
             aiRefined = current.aiRefined,
             aiInProgress = current.aiInProgress
         )
@@ -395,15 +415,18 @@ internal class ScanViewModel(
         sourceLabel: String?,
         label: ParsedLabel,
         categoryOverride: FoodCategory?,
+        fruitVegOverride: Double? = null,
         aiRefined: Boolean,
         aiInProgress: Boolean
     ): ScanUiState.Result {
         val defaultCategory = if (label.isLiquid) FoodCategory.BEVERAGE else FoodCategory.GENERAL_FOOD
         val effectiveCategory = categoryOverride ?: defaultCategory
+        val effectiveFvl = fruitVegOverride ?: label.detectedFruitVegPercent
         val score = NutriScoreCalculator.calculateFromMap(
             nutrients = label.nutrients,
             isLiquid = label.isLiquid,
-            categoryOverride = effectiveCategory
+            categoryOverride = effectiveCategory,
+            fruitVegPercent = effectiveFvl
         )
         val plausibility = PlausibilityScorer.evaluate(label)
         return ScanUiState.Result(
@@ -415,6 +438,8 @@ internal class ScanViewModel(
             effectiveCategory = effectiveCategory,
             categoryOverridden = categoryOverride != null,
             plausibility = plausibility,
+            effectiveFruitVegPercent = effectiveFvl,
+            fruitVegOverridden = fruitVegOverride != null,
             aiRefined = aiRefined,
             aiInProgress = aiInProgress
         )

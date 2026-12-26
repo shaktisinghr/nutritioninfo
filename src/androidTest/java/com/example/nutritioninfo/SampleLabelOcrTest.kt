@@ -16,14 +16,16 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
- * Runs ML Kit OCR on each bundled sample label in `samples/` (wired into androidTest assets)
- * and checks parsed values against expected_results.json while recording per-nutrient metrics.
+ * Runs ML Kit OCR on each bundled sample label in `samples/tune` and `samples/holdout`
+ * (wired into androidTest assets) and checks parsed values against expected_results.json
+ * while recording per-split and per-nutrient accuracy metrics.
  */
 @RunWith(Parameterized::class)
 class SampleLabelOcrTest(private val fileName: String) {
 
     @Test
     fun parsedValuesMatchLabel() {
+        val split = splitFor(fileName)
         val image = testContext.assets.open(fileName).use { BitmapFactory.decodeStream(it) }
         assertNotNull("Could not decode $fileName", image)
 
@@ -40,8 +42,13 @@ class SampleLabelOcrTest(private val fileName: String) {
             val want = exact.getDouble(name)
             val unit = units.getString(name)
             val got = parsed[name]
-            val stats = nutrientMetrics.computeIfAbsent(name) { NutrientMetric() }
-            stats.expectedCount++
+
+            val overallStats = overallMetrics.computeIfAbsent(name) { NutrientMetric() }
+            val splitStats = splitMetrics.computeIfAbsent(split) { ConcurrentHashMap() }
+                .computeIfAbsent(name) { NutrientMetric() }
+            overallStats.expectedCount++
+            splitStats.expectedCount++
+
             when {
                 got == null -> {
                     problems += "$name: missing, expected ${format(want)} $unit"
@@ -50,14 +57,21 @@ class SampleLabelOcrTest(private val fileName: String) {
                     problems += "$name: unit ${got.unit}, expected $unit"
                 }
                 !matchesDisplayedValue(got.value, want) -> {
-                    stats.presentCount++
-                    stats.absErrorSum += abs(got.value - want)
+                    val err = abs(got.value - want)
+                    overallStats.presentCount++
+                    overallStats.absErrorSum += err
+                    splitStats.presentCount++
+                    splitStats.absErrorSum += err
                     problems += "$name: got ${format(got.value)} $unit, expected ${format(want)} $unit"
                 }
                 else -> {
-                    stats.presentCount++
-                    stats.exactMatchCount++
-                    stats.absErrorSum += abs(got.value - want)
+                    val err = abs(got.value - want)
+                    overallStats.presentCount++
+                    overallStats.exactMatchCount++
+                    overallStats.absErrorSum += err
+                    splitStats.presentCount++
+                    splitStats.exactMatchCount++
+                    splitStats.absErrorSum += err
                 }
             }
         }
@@ -76,7 +90,7 @@ class SampleLabelOcrTest(private val fileName: String) {
 
         if (problems.isNotEmpty()) {
             fail(
-                "$fileName:\n  " + problems.joinToString("\n  ") +
+                "[$split] $fileName:\n  " + problems.joinToString("\n  ") +
                     "\n--- ML Kit text ---\n${result.debugTranscript}"
             )
         }
@@ -95,7 +109,8 @@ class SampleLabelOcrTest(private val fileName: String) {
         // The app shows one decimal place, so values that display the same count as a match.
         private const val TOLERANCE = 0.05 + 1e-9
 
-        private val nutrientMetrics = ConcurrentHashMap<String, NutrientMetric>()
+        private val overallMetrics = ConcurrentHashMap<String, NutrientMetric>()
+        private val splitMetrics = ConcurrentHashMap<String, ConcurrentHashMap<String, NutrientMetric>>()
 
         // Samples live in androidTest assets (`samples/`), keeping the release APK free of test images.
         private val testContext get() = InstrumentationRegistry.getInstrumentation().context
@@ -103,13 +118,24 @@ class SampleLabelOcrTest(private val fileName: String) {
             JSONObject(testContext.assets.open(EXPECTED_RESULTS).bufferedReader().use { it.readText() })
         }
 
+        private fun splitFor(assetPath: String): String = when {
+            assetPath.startsWith("holdout/") -> "holdout"
+            assetPath.startsWith("tune/") -> "tune"
+            else -> "root"
+        }
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun images(): List<String> {
-            val bundled = testContext.assets.list("").orEmpty().filter {
-                it.lowercase(Locale.ROOT).let { name ->
-                    name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png")
-                }
+            val assetManager = testContext.assets
+            val bundled = listOf("", "tune", "holdout").flatMap { dir ->
+                assetManager.list(dir).orEmpty()
+                    .filter {
+                        it.lowercase(Locale.ROOT).let { name ->
+                            name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png")
+                        }
+                    }
+                    .map { if (dir.isEmpty()) it else "$dir/$it" }
             }.toSet()
             val listed = expected.getJSONObject("images").keys().asSequence().toSet()
             check(bundled == listed) {
@@ -121,24 +147,34 @@ class SampleLabelOcrTest(private val fileName: String) {
         @JvmStatic
         @AfterClass
         fun logPerNutrientMetrics() {
-            if (nutrientMetrics.isEmpty()) return
+            if (overallMetrics.isEmpty()) return
             val summary = buildString {
-                appendLine("=== Per-Nutrient OCR Accuracy Summary ===")
-                for (name in nutrientMetrics.keys.sorted()) {
-                    val m = nutrientMetrics.getValue(name)
-                    val pct = if (m.expectedCount > 0) 100.0 * m.exactMatchCount / m.expectedCount else 0.0
-                    val mae = if (m.presentCount > 0) m.absErrorSum / m.presentCount else 0.0
-                    appendLine(
-                        String.format(
-                            Locale.ROOT,
-                            "  %-15s %2d/%-2d (%5.1f%%)  MAE=%.3f",
-                            name, m.exactMatchCount, m.expectedCount, pct, mae
-                        )
-                    )
+                for (split in listOf("tune", "holdout", "root")) {
+                    val metrics = splitMetrics[split] ?: continue
+                    if (metrics.isEmpty()) continue
+                    appendLine("=== Per-Nutrient OCR Accuracy ($split) ===")
+                    appendMetricsTable(this, metrics)
                 }
+                appendLine("=== Per-Nutrient OCR Accuracy (overall) ===")
+                appendMetricsTable(this, overallMetrics)
             }
             Log.i(TAG, summary)
             NutritionLabelOcr.close()
+        }
+
+        private fun appendMetricsTable(builder: StringBuilder, metrics: Map<String, NutrientMetric>) {
+            for (name in metrics.keys.sorted()) {
+                val m = metrics.getValue(name)
+                val pct = if (m.expectedCount > 0) 100.0 * m.exactMatchCount / m.expectedCount else 0.0
+                val mae = if (m.presentCount > 0) m.absErrorSum / m.presentCount else 0.0
+                builder.appendLine(
+                    String.format(
+                        Locale.ROOT,
+                        "  %-15s %2d/%-2d (%5.1f%%)  MAE=%.3f",
+                        name, m.exactMatchCount, m.expectedCount, pct, mae
+                    )
+                )
+            }
         }
 
         private fun matchesDisplayedValue(actual: Double, expected: Double) = abs(actual - expected) <= TOLERANCE

@@ -8,6 +8,7 @@ constraintlayout = "2.2.1"
 recyclerview = "1.4.0"
 camerax = "1.7.0"
 mlkitTextRecognition = "16.0.1"
+mlkitTextRecognitionDevanagari = "16.0.0"
 mlkitDocumentScanner = "16.0.0"
 mlkitGenaiPrompt = "1.0.0"
 lifecycle = "2.11.1"
@@ -31,6 +32,7 @@ androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycl
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
+mlkit-text-recognition-devanagari = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-devanagari", version.ref = "mlkitTextRecognitionDevanagari" }
 mlkit-document-scanner = { group = "com.google.android.gms", name = "play-services-mlkit-document-scanner", version.ref = "mlkitDocumentScanner" }
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenaiPrompt" }
 

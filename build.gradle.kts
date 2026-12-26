@@ -69,8 +69,9 @@ dependencies {
     // CameraX (used only when the user opts into the in-app camera fallback)
     implementation(libs.bundles.camerax)
 
-    // ML Kit Text Recognition (bundled for deterministic offline OCR), Document Scanner, and on-device GenAI Prompt
+    // ML Kit Text Recognition (bundled Latin for deterministic offline OCR + optional unbundled Devanagari)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.text.recognition.devanagari)
     implementation(libs.mlkit.document.scanner)
     implementation(libs.mlkit.genai.prompt)
 

@@ -171,4 +171,48 @@ class ScanViewModelTest {
         assertEquals("Test Cereal", loaded.first().title)
         assertEquals(450.0, loaded.first().label.nutrients.getValue("Energy").value, 0.001)
     }
+
+    @Test
+    fun fruitVegOverrideAndFatsOilsCategoryRecomputeScoreLive() = runTest {
+        val label = ParsedLabel(
+            nutrients = mapOf(
+                "Energy" to NutrientData("Energy", 884.0, "kcal"),
+                "Fat" to NutrientData("Fat", 100.0, "g"),
+                "Saturated Fat" to NutrientData("Saturated Fat", 14.0, "g"),
+                "Sugars" to NutrientData("Sugars", 0.0, "g"),
+                "Salt" to NutrientData("Salt", 0.0, "g")
+            ),
+            isLiquid = false
+        )
+        val analyzer = object : LabelAnalyzer {
+            override suspend fun load(input: ImageInput) = LoadedImage(null, 0, "oil.png")
+            override suspend fun recognize(
+                bitmap: Bitmap?,
+                rotationDegrees: Int,
+                onStage: suspend (OcrPassStage) -> Unit
+            ) = LabelRecognition(label, "text")
+            override suspend fun checkGenAiAvailability() = GenAiAvailability.UNAVAILABLE
+            override suspend fun warmupGenAi() = Unit
+            override suspend fun supplementWithGenAi(chosenText: String, base: ParsedLabel) = base
+        }
+
+        val vm = ScanViewModel(analyzer)
+        vm.analyze(ImageInput.SampleAsset("oil.png"))
+        advanceUntilIdle()
+
+        vm.setCategoryOverride(FoodCategory.FATS_OILS_NUTS)
+        val beforeFvl = vm.uiState.value as ScanUiState.Result
+        assertEquals(FoodCategory.FATS_OILS_NUTS, beforeFvl.effectiveCategory)
+        val scoreBefore = beforeFvl.score as ScoreResult.Computed
+        assertTrue(scoreBefore.excludesFruitVegContent)
+        assertEquals(5, scoreBefore.score)
+
+        vm.setFruitVegPercent(85.0)
+        val afterFvl = vm.uiState.value as ScanUiState.Result
+        assertEquals(85.0, afterFvl.effectiveFruitVegPercent!!, 0.001)
+        assertTrue(afterFvl.fruitVegOverridden)
+        val scoreAfter = afterFvl.score as ScoreResult.Computed
+        assertEquals(0, scoreAfter.score)
+        assertEquals(false, scoreAfter.excludesFruitVegContent)
+    }
 }

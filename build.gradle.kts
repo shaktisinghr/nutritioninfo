@@ -1,5 +1,7 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
-    id("com.android.application") version "9.1.0"
+    alias(libs.plugins.android.application)
 }
 
 android {
@@ -8,6 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.nutritioninfo"
+        // minSdk 26 is required by com.google.mlkit:genai-prompt
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -16,49 +19,68 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    sourceSets {
+        // Keep the ~15.6 MB test corpus out of release APKs; wire it only into debug & androidTest.
+        getByName("debug").assets.directories.add("samples")
+        getByName("androidTest").assets.directories.add("samples")
+    }
+
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 
 kotlin {
     jvmToolchain(21)
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.18.0")
-    implementation("androidx.appcompat:appcompat:1.7.1")
-    implementation("com.google.android.material:material:1.13.0")
-    implementation("androidx.constraintlayout:constraintlayout:2.2.1")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.google.material)
+    implementation(libs.androidx.constraintlayout)
+    implementation(libs.androidx.recyclerview)
 
-    // CameraX dependencies
-    implementation("androidx.camera:camera-core:1.7.0")
-    implementation("androidx.camera:camera-camera2:1.7.0")
-    implementation("androidx.camera:camera-lifecycle:1.7.0")
-    implementation("androidx.camera:camera-view:1.7.0")
+    // CameraX (used only when the user opts into the in-app camera fallback)
+    implementation(libs.bundles.camerax)
 
-    // ML Kit Text Recognition, Document Scanner, and on-device GenAI Prompt
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
-    implementation("com.google.mlkit:genai-prompt:1.0.0")
+    // ML Kit Text Recognition (bundled for deterministic offline OCR), Document Scanner, and on-device GenAI Prompt
+    implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.document.scanner)
+    implementation(libs.mlkit.genai.prompt)
 
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation(libs.bundles.lifecycle)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20250517")
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.espresso.core)
 }

@@ -1,11 +1,38 @@
 package com.example.nutritioninfo
 
 import android.util.Log
+import com.example.nutritioninfo.model.LabelBasis
+import com.example.nutritioninfo.model.NutrientSource
+import com.example.nutritioninfo.scoring.PlausibilityScorer
 import com.google.mlkit.vision.text.Text
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
-internal data class ParsedLabel(val nutrients: Map<String, NutrientData>, val isLiquid: Boolean)
-internal data class LabelLine(val text: String, val left: Int, val right: Int, val centerY: Int, val height: Int) {
+data class ParsedLabel(
+    val nutrients: Map<String, NutrientData>,
+    val isLiquid: Boolean,
+    val basis: LabelBasis = if (isLiquid) LabelBasis.PER_100ML else LabelBasis.PER_100G,
+    val servingSizeGrams: Double? = null
+)
+
+internal data class LabelElement(
+    val text: String,
+    val left: Int,
+    val right: Int,
+    val confidence: Float = 1.0f
+)
+
+internal data class LabelLine(
+    val text: String,
+    val left: Int,
+    val right: Int,
+    val centerY: Int,
+    val height: Int,
+    val angle: Float = 0f,
+    val confidence: Float = 1.0f,
+    val elements: List<LabelElement> = emptyList()
+) {
     fun distanceTo(x: Int) = maxOf(0, left - x, x - right)
 
     fun slice(range: IntRange): LabelLine {
@@ -13,13 +40,18 @@ internal data class LabelLine(val text: String, val left: Int, val right: Int, v
         val width = right - left
         val newLeft = left + (range.first * width / text.length)
         val newRight = left + ((range.last + 1) * width / text.length)
-        return copy(text = text.substring(range), left = newLeft, right = maxOf(newLeft + 1, newRight))
+        return copy(
+            text = text.substring(range),
+            left = newLeft,
+            right = maxOf(newLeft + 1, newRight),
+            elements = emptyList()
+        )
     }
 }
 
 /** Converts ML Kit text from a nutrition label into values per 100 g or 100 ml. */
 internal object NutritionLabelParser {
-    private val labels = NutrientLabels(nutrientKeywords)
+    private val labels = NutrientLabels.DEFAULT
     private val number = Regex("""(?<![.,\d\p{L}])[0-9]+(?:[.,][0-9]+)?(?![.,\d])(?!\s*%)""")
     private val per100 = Regex("""(?<![0-9])(?:per\s*)?100\s*(?:gm?|ml|9)(?![0-9])""")
     private val perServe = Regex("""per\s*(?:serv(?:e|ing)|porti[oó]n|porç|\d+\s*(?:g|ml)?)""")
@@ -34,29 +66,130 @@ internal object NutritionLabelParser {
     private val transFatty = Regex("""\btrans\s+fa[ti]ty""")
     private val energyFromFat = Regex("""energy\s*from\s*fat""")
     private val includes = Regex("""\bincludes\s+(\d+(?:[.,]\d+)?)\s*g\s+added sugars?\b""")
+    private val orDivider = Regex("""\bor\b""")
 
     fun parse(result: Text): ParsedLabel {
-        Log.d("NutritionInfo", "--- FULL OCR TEXT ---\n${result.text}")
+        if (BuildConfig.DEBUG) {
+            Log.d("NutritionInfo", "--- FULL OCR TEXT ---\n${result.text}")
+        }
         val lines = result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
             val box = line.boundingBox ?: return@mapNotNull null
-            LabelLine(line.text, box.left, box.right, box.centerY(), box.height())
+            val elements = line.elements.mapNotNull { el ->
+                val elBox = el.boundingBox ?: return@mapNotNull null
+                LabelElement(
+                    text = el.text,
+                    left = elBox.left,
+                    right = elBox.right,
+                    confidence = el.confidence ?: line.confidence ?: 1.0f
+                )
+            }
+            LabelLine(
+                text = line.text,
+                left = box.left,
+                right = box.right,
+                centerY = box.centerY(),
+                height = box.height(),
+                angle = line.angle,
+                confidence = line.confidence ?: 1.0f,
+                elements = elements
+            )
         }
         return parseLines(lines, result.text)
     }
 
     fun parseLines(lines: List<LabelLine>, text: String = lines.joinToString("\n") { it.text }): ParsedLabel {
-        val header = findColumnHeader(lines, per100) { line ->
+        val deskewedLines = deskewIfNeeded(lines)
+        val header = findColumnHeader(deskewedLines, per100) { line ->
             !line.contains("size") && labels.findIn(line).isEmpty()
         }
         val serving = servingSize.find(text.lowercase())
+        val servingGrams = serving?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
         val liquid = header?.text?.contains("ml", ignoreCase = true) ?: (serving?.groupValues?.get(2) == "ml")
-        val nutrients = ParagraphNutritionParser.parse(text, nutrientKeywords)?.toMutableMap()
-            ?: parseTable(lines, header, serving?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull())
 
-        nutrients["Salt"]?.let { salt ->
-            nutrients.putIfAbsent("Sodium", NutrientData("Sodium", salt.value * 400.0, "mg"))
+        val paragraphNutrients = ParagraphNutritionParser.parse(text, nutrientKeywords)?.toMutableMap()
+        val tableResult = parseTable(deskewedLines, header, servingGrams)
+        val tableNutrients = tableResult.nutrients
+
+        val chosenNutrients: MutableMap<String, NutrientData>
+        val chosenBasis: LabelBasis
+        val chosenServing: Double?
+
+        if (paragraphNutrients != null && tableNutrients.isNotEmpty()) {
+            val paraLabel = buildLabelWithDerivedSodium(
+                paragraphNutrients,
+                liquid,
+                if (liquid) LabelBasis.PER_100ML else LabelBasis.PER_100G,
+                null
+            )
+            val tableLabel = buildLabelWithDerivedSodium(
+                tableNutrients,
+                liquid,
+                tableResult.basis,
+                tableResult.servingSize
+            )
+            val best = PlausibilityScorer.chooseBetter(tableLabel, paraLabel)
+            return best
+        } else if (paragraphNutrients != null) {
+            chosenNutrients = paragraphNutrients
+            chosenBasis = if (liquid) LabelBasis.PER_100ML else LabelBasis.PER_100G
+            chosenServing = null
+        } else {
+            chosenNutrients = tableNutrients
+            chosenBasis = tableResult.basis
+            chosenServing = tableResult.servingSize
         }
-        return ParsedLabel(nutrients, liquid)
+
+        return buildLabelWithDerivedSodium(chosenNutrients, liquid, chosenBasis, chosenServing)
+    }
+
+    private fun buildLabelWithDerivedSodium(
+        nutrients: MutableMap<String, NutrientData>,
+        isLiquid: Boolean,
+        basis: LabelBasis,
+        servingSizeGrams: Double?
+    ): ParsedLabel {
+        nutrients["Salt"]?.let { salt ->
+            nutrients.putIfAbsent(
+                "Sodium",
+                NutrientData("Sodium", salt.value * 400.0, "mg", salt.source, salt.confidence)
+            )
+        }
+        return ParsedLabel(nutrients, isLiquid, basis, servingSizeGrams)
+    }
+
+    /**
+     * Rotates line coordinates by the median ML Kit line angle when the label is skewed
+     * (between 1.5° and 25°), so horizontal rows align cleanly before grouping.
+     */
+    private fun deskewIfNeeded(lines: List<LabelLine>): List<LabelLine> {
+        if (lines.size < 3) return lines
+        val angles = lines.map { it.angle }.filter { it.isFinite() && abs(it) <= 25f }.sorted()
+        if (angles.isEmpty()) return lines
+        val medianAngle = angles[angles.size / 2]
+        if (abs(medianAngle) < 1.5f) return lines
+
+        val rad = Math.toRadians(-medianAngle.toDouble())
+        val cosA = cos(rad)
+        val sinA = sin(rad)
+        val cx = lines.map { (it.left + it.right) / 2.0 }.average()
+        val cy = lines.map { it.centerY.toDouble() }.average()
+
+        return lines.map { line ->
+            val halfW = (line.right - line.left) / 2.0
+            val dx = (line.left + line.right) / 2.0 - cx
+            val dy = line.centerY - cy
+            val rotX = cx + dx * cosA - dy * sinA
+            val rotY = cy + dx * sinA + dy * cosA
+            val shiftX = (rotX - (line.left + line.right) / 2.0).toInt()
+            line.copy(
+                left = (rotX - halfW).toInt(),
+                right = (rotX + halfW).toInt(),
+                centerY = rotY.toInt(),
+                elements = line.elements.map { el ->
+                    el.copy(left = el.left + shiftX, right = el.right + shiftX)
+                }
+            )
+        }
     }
 
     private fun findColumnHeader(
@@ -114,7 +247,7 @@ internal object NutritionLabelParser {
         return rows.map { it.sortedBy(LabelLine::left) }
     }
 
-    private data class Reading(val digits: String, val x: Int, val suffix: String)
+    private data class Reading(val digits: String, val x: Int, val suffix: String, val confidence: Float = 1.0f)
 
     private data class AnalyzedRow(
         val index: Int,
@@ -126,6 +259,12 @@ internal object NutritionLabelParser {
         val height: Int
     )
 
+    private data class TableParseResult(
+        val nutrients: MutableMap<String, NutrientData>,
+        val basis: LabelBasis,
+        val servingSize: Double?
+    )
+
     private fun readingsIn(row: List<LabelLine>): Map<Int, Reading> {
         val values = mutableMapOf<Int, Reading>()
         var offset = 0
@@ -133,17 +272,33 @@ internal object NutritionLabelParser {
             for (match in number.findAll(line.text)) {
                 val digits = match.value.replace(',', '.')
                 if (!digits.toDouble().isFinite()) continue
-                val center = match.range.first + digits.length / 2.0
-                val x = line.left + (center * (line.right - line.left) / line.text.length).toInt()
+                val matchedElement = findMatchingElement(line, match.value)
+                val x = if (matchedElement != null) {
+                    (matchedElement.left + matchedElement.right) / 2
+                } else {
+                    val center = match.range.first + digits.length / 2.0
+                    line.left + (center * (line.right - line.left) / line.text.length).toInt()
+                }
+                val confidence = matchedElement?.confidence ?: line.confidence
                 val suffix = line.text.substring(match.range.last + 1).trimStart()
-                values[offset + match.range.first] = Reading(digits, x, suffix)
+                values[offset + match.range.first] = Reading(digits, x, suffix, confidence)
             }
             offset += line.text.length + 1
         }
         return values
     }
 
-    private fun parseTable(lines: List<LabelLine>, header: LabelLine?, size: Double?): MutableMap<String, NutrientData> {
+    private fun findMatchingElement(line: LabelLine, rawToken: String): LabelElement? {
+        if (line.elements.isEmpty()) return null
+        val normalizedToken = rawToken.replace(',', '.')
+        val matches = line.elements.filter { el ->
+            val normEl = normalize(el.text)
+            normEl.contains(normalizedToken) || normEl.contains(rawToken)
+        }
+        return matches.singleOrNull()
+    }
+
+    private fun parseTable(lines: List<LabelLine>, header: LabelLine?, size: Double?): TableParseResult {
         val serve = findColumnHeader(lines, perServe, excludeMatch = per100) { line ->
             !line.contains("rda") && !line.contains('%') && !line.contains("size")
         }
@@ -202,7 +357,7 @@ internal object NutritionLabelParser {
                 val nextNutrientIdx = nutrientRowIndices.firstOrNull { it > row.index } ?: analyzed.size
                 val maxVerticalGap = (row.height * 1.8).toInt().coerceAtLeast(18)
 
-                val hasOrDivider = Regex("""\bor\b""").containsMatchIn(row.source)
+                val hasOrDivider = orDivider.containsMatchIn(row.source)
                 val candidateRows = analyzed.filter { cand ->
                     cand.index > prevNutrientIdx &&
                         cand.index < nextNutrientIdx &&
@@ -240,8 +395,19 @@ internal object NutritionLabelParser {
             }
         }
 
-        val scale = if (header == null && serve != null && size != null && size > 0) 100 / size else 1.0
-        return convert(readings, scale)
+        val scaledFromServing = header == null && serve != null && size != null && size > 0
+        val scale = if (scaledFromServing) 100.0 / size else 1.0
+        val liquid = header?.text?.contains("ml", ignoreCase = true) == true
+        val basis = when {
+            scaledFromServing -> LabelBasis.PER_SERVING_SCALED
+            liquid -> LabelBasis.PER_100ML
+            else -> LabelBasis.PER_100G
+        }
+        return TableParseResult(
+            nutrients = convert(readings, scale),
+            basis = basis,
+            servingSize = if (scaledFromServing) size else null
+        )
     }
 
     private fun pickColumnReading(
@@ -308,7 +474,13 @@ internal object NutritionLabelParser {
                     "g"
                 }
             }
-            nutrients[name] = NutrientData(name, value * scale, unit)
+            nutrients[name] = NutrientData(
+                name = name,
+                value = value * scale,
+                unit = unit,
+                source = NutrientSource.OCR_TABLE,
+                confidence = reading.confidence
+            )
         }
         val fat = nutrients["Fat"]?.value
         val saturated = nutrients["Saturated Fat"]

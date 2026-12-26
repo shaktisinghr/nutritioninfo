@@ -1,13 +1,16 @@
 package com.example.nutritioninfo
 
+import com.example.nutritioninfo.model.LabelBasis
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
 
 class NutritionLabelParserTest {
-    private fun cell(text: String, x: Int, y: Int, height: Int = 15) =
-        LabelLine(text, x, x + text.length * 6, y, height)
+    private fun cell(text: String, x: Int, y: Int, height: Int = 15, angle: Float = 0f) =
+        LabelLine(text, x, x + text.length * 6, y, height, angle = angle)
 
     private fun parse(vararg cells: LabelLine) = NutritionLabelParser.parseLines(cells.toList())
         .nutrients.mapValues { it.value.value }
@@ -68,6 +71,7 @@ class NutritionLabelParserTest {
             cell("Fat", 10, 60), cell("1.0", 160, 60)
         ))
         assertTrue(label.isLiquid)
+        assertEquals(LabelBasis.PER_100ML, label.basis)
         assertEquals(5.0, label.nutrients.getValue("Protein").value, 0.001)
         assertFalse(label.nutrients.containsKey("Fat"))
     }
@@ -118,5 +122,72 @@ class NutritionLabelParserTest {
             mapOf("Fat" to 19.6, "Saturated Fat" to 9.7, "Trans Fat" to 0.1, "Protein" to 5.4),
             oneDecimalMisreadG
         )
+    }
+
+    @Test
+    fun deskewsRotatedRowsUsingLineAngle() {
+        // Rotate a wide table by 5 degrees so without deskewing, the value column drops onto the next row.
+        val angleDeg = 5.0
+        val rad = Math.toRadians(angleDeg)
+        fun rotatedCell(text: String, x: Int, y: Int): LabelLine {
+            val rx = (x * cos(rad) - y * sin(rad)).toInt()
+            val ry = (x * sin(rad) + y * cos(rad)).toInt()
+            return LabelLine(text, rx, rx + text.length * 6, ry, 14, angle = angleDeg.toFloat())
+        }
+
+        val values = parse(
+            rotatedCell("Per 100 g", 350, 20),
+            rotatedCell("Energy", 10, 45), rotatedCell("450 kcal", 350, 45),
+            rotatedCell("Fat", 10, 68), rotatedCell("20.0 g", 350, 68),
+            rotatedCell("Protein", 10, 91), rotatedCell("8.5 g", 350, 91)
+        )
+        assertEquals(mapOf("Energy" to 450.0, "Fat" to 20.0, "Protein" to 8.5), values)
+    }
+
+    @Test
+    fun tableParserWinsWhenStrayParagraphLineYieldsFewerNutrients() {
+        // A table that also contains one line mentioning two nutrients with values, which previously
+        // caused ParagraphNutritionParser to hijack the entire parse and drop all other table rows.
+        val label = NutritionLabelParser.parseLines(
+            listOf(
+                cell("Per 100 g", 200, 10),
+                cell("Energy", 10, 35), cell("480 kcal", 200, 35),
+                cell("Total Fat", 10, 55), cell("20.0 g", 200, 55),
+                cell("Saturated Fat", 10, 75), cell("9.0 g", 200, 75),
+                cell("Carbohydrate", 10, 95), cell("68.0 g", 200, 95),
+                cell("Sugars", 10, 115), cell("15.0 g", 200, 115),
+                cell("Sodium", 10, 135), cell("300 mg", 200, 135),
+                cell("Note: protein 7 g and fibre 5 g", 10, 165)
+            )
+        )
+        assertEquals(480.0, label.nutrients.getValue("Energy").value, 0.001)
+        assertEquals(20.0, label.nutrients.getValue("Fat").value, 0.001)
+        assertEquals(300.0, label.nutrients.getValue("Sodium").value, 0.001)
+    }
+
+    @Test
+    fun reportsPerServingScaledBasisWhenScaledFromServingColumn() {
+        val label = NutritionLabelParser.parseLines(
+            listOf(
+                cell("Serving size: 25 g", 10, 10),
+                cell("Per serving", 180, 30),
+                cell("Energy", 10, 55), cell("125 kcal", 180, 55),
+                cell("Protein", 10, 75), cell("2.5 g", 180, 75)
+            )
+        )
+        assertEquals(LabelBasis.PER_SERVING_SCALED, label.basis)
+        assertEquals(25.0, label.servingSizeGrams!!, 0.001)
+        assertEquals(500.0, label.nutrients.getValue("Energy").value, 0.001)
+        assertEquals(10.0, label.nutrients.getValue("Protein").value, 0.001)
+    }
+
+    @Test
+    fun ocrGlitchPatternDoesNotFalsePositiveOnNumbersEndingInNineWithUnits() {
+        assertFalse(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("total sugars 19 g"))
+        assertFalse(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("energy 39 kcal"))
+        assertFalse(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("copyright 2019 brand"))
+        assertTrue(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("added sugars 09"))
+        assertTrue(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("trans fat 0.19"))
+        assertTrue(NutritionLabelOcr.ocrGlitchPattern.containsMatchIn("carbohydrate 589"))
     }
 }

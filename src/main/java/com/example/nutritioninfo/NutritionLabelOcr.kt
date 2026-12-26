@@ -1,66 +1,242 @@
 package com.example.nutritioninfo
 
 import android.graphics.Bitmap
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
+import android.graphics.Rect
+import androidx.core.graphics.scale
+import com.example.nutritioninfo.scoring.PlausibilityScorer
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import java.util.concurrent.Executor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
-internal data class LabelRecognition(val label: ParsedLabel, val text: String)
+/**
+ * Result of running OCR + deterministic parsing.
+ * [text] contains ONLY the chosen scan's OCR text (used by GenAI reconciliation);
+ * [debugTranscript] may include intermediate retry scans for test failure diagnostics.
+ */
+internal data class LabelRecognition(
+    val label: ParsedLabel,
+    val text: String,
+    val debugTranscript: String = text
+)
+
+internal enum class OcrPassStage {
+    READING,
+    ENHANCING
+}
 
 internal object NutritionLabelOcr {
-    // Limit the size of the intermediate bitmaps and leave readable, full-size photos alone.
+    // Limit the size of intermediate bitmaps and use ROI crop on larger camera frames.
     private const val MAX_RETRY_EDGE = 800
     private const val MAX_UNIFORM_RETRY_EDGE = 1200
-    private val labelMatcher = NutrientLabels(nutrientKeywords)
-    private val ocrGlitchPattern = Regex("""\b09\b|\.{3,}|(?<=\s)s\.?\d|(?<=\d)9\b""")
+    private const val TARGET_ROI_LINE_PX = 28f
+    private const val MAX_ROI_OUTPUT_EDGE = 2400
+
+    private val labelMatcher = NutrientLabels.DEFAULT
+
+    // Matches typical small-font OCR glitches ("09" for "0g", dot leaders, "s.7" for "5.7",
+    // unlabelled trailing "9" at end of cell or ".XX9" / "X09") without flagging "19 g" or "39 kcal".
+    internal val ocrGlitchPattern = Regex(
+        """\b09\b|\.{3,}|(?<=\s)s\.?\d|(?<=\d)\.\d9\b|(?<=\d)09\b|(?<=\d)9(?=\s*(?:\n|$))"""
+    )
     private val dotLeaderPattern = Regex("""\.{3,}""")
 
-    fun recognize(bitmap: Bitmap, rotation: Int, executor: Executor): Task<LabelRecognition> {
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        fun scan(horizontalScale: Float, verticalScale: Float): Task<Text> {
+    private val recognizerLock = Any()
+    @Volatile
+    private var sharedRecognizer: TextRecognizer? = null
+
+    private fun getRecognizer(): TextRecognizer = synchronized(recognizerLock) {
+        sharedRecognizer ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also {
+            sharedRecognizer = it
+        }
+    }
+
+    fun close() {
+        synchronized(recognizerLock) {
+            sharedRecognizer?.let { runCatching { it.close() } }
+            sharedRecognizer = null
+        }
+    }
+
+    suspend fun recognize(
+        bitmap: Bitmap,
+        rotation: Int,
+        onStage: (suspend (OcrPassStage) -> Unit)? = null
+    ): LabelRecognition {
+        val recognizer = getRecognizer()
+        onStage?.invoke(OcrPassStage.READING)
+        val original = recognizer.process(InputImage.fromBitmap(bitmap, rotation)).await()
+        val originalParsed = NutritionLabelParser.parse(original)
+        val maxEdge = maxOf(bitmap.width, bitmap.height)
+        val heights = narrowCellHeights(original)
+
+        if (heights.size >= 3 && maxEdge <= MAX_RETRY_EDGE) {
+            onStage?.invoke(OcrPassStage.ENHANCING)
+            val wide = scanScaled(recognizer, bitmap, rotation, 3f, 2f)
+            val parsed = NutritionLabelParser.parse(wide)
+            if (heights.count { it < 12 } < 3) {
+                return LabelRecognition(parsed, wide.text)
+            }
+            // Taller glyphs help with tightly spaced rows, but can hide individual cells.
+            val tall = scanScaled(recognizer, bitmap, rotation, 3f, 2.5f)
+            val dense = NutritionLabelParser.parse(tall)
+            val combined = dense.copy(nutrients = parsed.nutrients + dense.nutrients)
+            val chosenText = if (dense.nutrients.size >= parsed.nutrients.size) tall.text else wide.text
+            return LabelRecognition(
+                label = combined,
+                text = chosenText,
+                debugTranscript = "${wide.text}\n--- Taller scan ---\n${tall.text}"
+            )
+        }
+
+        if (maxEdge <= MAX_UNIFORM_RETRY_EDGE &&
+            (condensedCellCount(original, bitmap.height) >= 3 || shouldRetryUniformUpscale(original, originalParsed))
+        ) {
+            onStage?.invoke(OcrPassStage.ENHANCING)
+            val widen = condensedCellCount(original, bitmap.height) >= 3 || dotLeaderPattern.containsMatchIn(original.text)
+            val (hScale, vScale) = if (widen) 2.4f to 1.5f else 2f to 2f
+            val upscaled = scanScaled(recognizer, bitmap, rotation, hScale, vScale)
+            val upscaledParsed = NutritionLabelParser.parse(upscaled)
+            val selection = selectBetterParse(original, originalParsed, upscaled, upscaledParsed)
+            return LabelRecognition(
+                label = selection.label,
+                text = selection.chosenText,
+                debugTranscript = "${original.text}\n--- Retry scan (${hScale}x${vScale}) ---\n${upscaled.text}"
+            )
+        }
+
+        // For larger camera/scanner images (> 1200 px), crop to the detected nutrition-table ROI
+        // and rescale based on measured glyph height when the first pass has small glyphs or low plausibility.
+        if (maxEdge > MAX_UNIFORM_RETRY_EDGE && rotation == 0) {
+            val roiResult = tryRoiCropPass(recognizer, bitmap, original, originalParsed, onStage)
+            if (roiResult != null) return roiResult
+        }
+
+        return LabelRecognition(originalParsed, original.text)
+    }
+
+    private suspend fun scanScaled(
+        recognizer: TextRecognizer,
+        bitmap: Bitmap,
+        rotation: Int,
+        horizontalScale: Float,
+        verticalScale: Float
+    ): Text {
+        val scaled = withContext(Dispatchers.Default) {
             val sideways = rotation == 90 || rotation == 270
             val width = if (sideways) (bitmap.width * verticalScale).toInt() else (bitmap.width * horizontalScale).toInt()
             val height = if (sideways) (bitmap.height * horizontalScale).toInt() else (bitmap.height * verticalScale).toInt()
-            val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
-            return recognizer.process(InputImage.fromBitmap(scaled, rotation))
+            bitmap.scale(width.coerceAtLeast(1), height.coerceAtLeast(1))
         }
+        return try {
+            recognizer.process(InputImage.fromBitmap(scaled, rotation)).await()
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+    }
 
-        return recognizer.process(InputImage.fromBitmap(bitmap, rotation)).onSuccessTask(executor) { original ->
-            val originalParsed = NutritionLabelParser.parse(original)
-            val maxEdge = maxOf(bitmap.width, bitmap.height)
-            val heights = narrowCellHeights(original)
-            if (heights.size >= 3 && maxEdge <= MAX_RETRY_EDGE) {
-                scan(3f, 2f).onSuccessTask(executor) { wide ->
-                    val parsed = NutritionLabelParser.parse(wide)
-                    if (heights.count { it < 12 } < 3) {
-                        Tasks.forResult(LabelRecognition(parsed, wide.text))
-                    } else {
-                        // Taller glyphs help with tightly spaced rows, but can hide individual cells.
-                        scan(3f, 2.5f).onSuccessTask(executor) { tall ->
-                            val dense = NutritionLabelParser.parse(tall)
-                            val combined = dense.copy(nutrients = parsed.nutrients + dense.nutrients)
-                            Tasks.forResult(LabelRecognition(combined, "${wide.text}\n--- Taller scan ---\n${tall.text}"))
-                        }
-                    }
-                }
-            } else if (maxEdge <= MAX_UNIFORM_RETRY_EDGE &&
-                (condensedCellCount(original) >= 3 || shouldRetryUniformUpscale(original, originalParsed))
-            ) {
-                val widen = condensedCellCount(original) >= 3 || dotLeaderPattern.containsMatchIn(original.text)
-                val (hScale, vScale) = if (widen) 2.4f to 1.5f else 2f to 2f
-                scan(hScale, vScale).onSuccessTask(executor) { upscaled ->
-                    val upscaledParsed = NutritionLabelParser.parse(upscaled)
-                    val chosen = selectBetterParse(original, originalParsed, upscaled, upscaledParsed)
-                    Tasks.forResult(LabelRecognition(chosen, "${original.text}\n--- Retry scan (${hScale}x${vScale}) ---\n${upscaled.text}"))
-                }
+    private suspend fun tryRoiCropPass(
+        recognizer: TextRecognizer,
+        bitmap: Bitmap,
+        original: Text,
+        originalParsed: ParsedLabel,
+        onStage: (suspend (OcrPassStage) -> Unit)?
+    ): LabelRecognition? {
+        val roiInfo = detectLabelRoi(original, bitmap.width, bitmap.height) ?: return null
+        val origPlausibility = PlausibilityScorer.evaluate(originalParsed)
+        val glyphsAreSmall = roiInfo.medianLineHeight < 20f
+        if (!glyphsAreSmall && !origPlausibility.isLowPlausibility) return null
+
+        val scale = (TARGET_ROI_LINE_PX / roiInfo.medianLineHeight.coerceAtLeast(6f)).coerceIn(1.0f, 3.5f)
+        val roiW = roiInfo.bounds.width()
+        val roiH = roiInfo.bounds.height()
+        // Only crop if ROI actually narrows the frame or meaningfully upscales small glyphs.
+        if (roiW >= bitmap.width * 0.9 && roiH >= bitmap.height * 0.9 && scale <= 1.15f) return null
+
+        onStage?.invoke(OcrPassStage.ENHANCING)
+        val cropped = withContext(Dispatchers.Default) {
+            val rawCrop = Bitmap.createBitmap(
+                bitmap,
+                roiInfo.bounds.left,
+                roiInfo.bounds.top,
+                roiW,
+                roiH
+            )
+            val clampedScale = minOf(
+                scale,
+                MAX_ROI_OUTPUT_EDGE.toFloat() / maxOf(roiW, roiH).coerceAtLeast(1)
+            ).coerceAtLeast(1f)
+            if (clampedScale > 1.05f) {
+                val resized = rawCrop.scale(
+                    (roiW * clampedScale).toInt().coerceAtLeast(1),
+                    (roiH * clampedScale).toInt().coerceAtLeast(1)
+                )
+                rawCrop.recycle()
+                resized
             } else {
-                Tasks.forResult(LabelRecognition(originalParsed, original.text))
+                rawCrop
             }
-        }.addOnCompleteListener { recognizer.close() }
+        }
+        val roiText = try {
+            recognizer.process(InputImage.fromBitmap(cropped, 0)).await()
+        } finally {
+            cropped.recycle()
+        }
+        val roiParsed = NutritionLabelParser.parse(roiText)
+        val selection = selectBetterParse(original, originalParsed, roiText, roiParsed)
+        return LabelRecognition(
+            label = selection.label,
+            text = selection.chosenText,
+            debugTranscript = "${original.text}\n--- ROI crop scan ---\n${roiText.text}"
+        )
+    }
+
+    private data class RoiInfo(val bounds: Rect, val medianLineHeight: Float)
+
+    private fun detectLabelRoi(text: Text, imageWidth: Int, imageHeight: Int): RoiInfo? {
+        val allLines = text.textBlocks.flatMap { it.lines }
+        val keywordLines = allLines.filter { line ->
+            val box = line.boundingBox ?: return@filter false
+            box.width() > 0 && box.height() > 0 &&
+                labelMatcher.findIn(line.text.lowercase()).isNotEmpty()
+        }
+        if (keywordLines.size < 2) return null
+
+        val kwTop = keywordLines.minOf { it.boundingBox!!.top }
+        val kwBottom = keywordLines.maxOf { it.boundingBox!!.bottom }
+        val kwHeights = keywordLines.map { it.boundingBox!!.height() }.sorted()
+        val medianH = kwHeights[kwHeights.size / 2].toFloat()
+
+        // Include lines horizontally aligned with the nutrient block (e.g. value columns and header).
+        val verticalPad = (medianH * 3.5f).toInt()
+        val bandTop = (kwTop - verticalPad).coerceAtLeast(0)
+        val bandBottom = (kwBottom + verticalPad).coerceAtMost(imageHeight)
+
+        val roiLines = allLines.filter { line ->
+            val box = line.boundingBox ?: return@filter false
+            box.centerY() in bandTop..bandBottom
+        }
+        if (roiLines.isEmpty()) return null
+
+        val minX = roiLines.minOf { it.boundingBox!!.left }
+        val maxX = roiLines.maxOf { it.boundingBox!!.right }
+        val minY = roiLines.minOf { it.boundingBox!!.top }
+        val maxY = roiLines.maxOf { it.boundingBox!!.bottom }
+        val padX = ((maxX - minX) * 0.08f).toInt().coerceAtLeast(16)
+        val padY = ((maxY - minY) * 0.08f).toInt().coerceAtLeast(16)
+
+        val rect = Rect(
+            (minX - padX).coerceAtLeast(0),
+            (minY - padY).coerceAtLeast(0),
+            (maxX + padX).coerceAtMost(imageWidth),
+            (maxY + padY).coerceAtMost(imageHeight)
+        )
+        if (rect.width() < 32 || rect.height() < 32) return null
+        return RoiInfo(rect, medianH)
     }
 
     private fun shouldRetryUniformUpscale(original: Text, parsed: ParsedLabel): Boolean {
@@ -73,69 +249,71 @@ internal object NutritionLabelOcr {
         return ocrGlitchPattern.containsMatchIn(text.lowercase())
     }
 
-    private fun consistencyViolations(parsed: ParsedLabel): Int {
-        var violations = 0
-        val carb = parsed.nutrients["Carbohydrate"]?.value
-        val sugars = parsed.nutrients["Sugars"]?.value
-        val added = parsed.nutrients["Added Sugars"]?.value
-        val fat = parsed.nutrients["Fat"]?.value
-        val sat = parsed.nutrients["Saturated Fat"]?.value
-        val fibre = parsed.nutrients["Fibre"]?.value
-        if (carb != null && sugars != null && sugars > carb + 0.1) violations++
-        if (sugars != null && added != null && added > sugars + 0.1) violations++
-        if (fat != null && sat != null && sat > fat + 0.1) violations++
-        if (carb != null && fibre != null && fibre > carb + 0.1) violations++
-        return violations
-    }
+    private data class ParseSelection(val label: ParsedLabel, val chosenText: String)
 
     private fun selectBetterParse(
         original: Text,
         originalParsed: ParsedLabel,
         upscaled: Text,
         upscaledParsed: ParsedLabel
-    ): ParsedLabel {
+    ): ParseSelection {
         val origCount = originalParsed.nutrients.size
         val upCount = upscaledParsed.nutrients.size
-        val base = when {
-            upCount > origCount -> upscaledParsed.copy(
-                nutrients = originalParsed.nutrients + upscaledParsed.nutrients
-            )
-            origCount > upCount -> originalParsed.copy(
-                nutrients = upscaledParsed.nutrients + originalParsed.nutrients
-            )
+        val origReport = PlausibilityScorer.evaluate(originalParsed)
+        val upReport = PlausibilityScorer.evaluate(upscaledParsed)
+
+        val preferUpscaled: Boolean
+        val base: ParsedLabel = when {
+            upCount > origCount -> {
+                preferUpscaled = true
+                upscaledParsed.copy(nutrients = originalParsed.nutrients + upscaledParsed.nutrients)
+            }
+            origCount > upCount -> {
+                preferUpscaled = false
+                originalParsed.copy(nutrients = upscaledParsed.nutrients + originalParsed.nutrients)
+            }
             else -> {
-                val origViolations = consistencyViolations(originalParsed)
-                val upViolations = consistencyViolations(upscaledParsed)
-                if (upViolations != origViolations) {
-                    if (upViolations < origViolations) upscaledParsed else originalParsed
+                if (upReport.hierarchyViolations != origReport.hierarchyViolations) {
+                    preferUpscaled = upReport.hierarchyViolations < origReport.hierarchyViolations
+                    if (preferUpscaled) upscaledParsed else originalParsed
+                } else if (upReport.totalViolations != origReport.totalViolations) {
+                    preferUpscaled = upReport.totalViolations < origReport.totalViolations
+                    if (preferUpscaled) upscaledParsed else originalParsed
                 } else {
                     val origGlitches = ocrGlitchPattern.findAll(original.text.lowercase()).count()
                     val upGlitches = ocrGlitchPattern.findAll(upscaled.text.lowercase()).count()
-                    if (upGlitches <= origGlitches) upscaledParsed else originalParsed
+                    preferUpscaled = upGlitches <= origGlitches
+                    if (preferUpscaled) upscaledParsed else originalParsed
                 }
             }
         }
         // If the chosen parse still has a Carb < Sugars violation (e.g. dot leader clipped the
         // leading digit of Carbohydrate), prefer the other scan's Carbohydrate if it is consistent.
         val merged = base.nutrients.toMutableMap()
-        val other = if (base === upscaledParsed) originalParsed.nutrients else upscaledParsed.nutrients
+        val other = if (preferUpscaled) originalParsed.nutrients else upscaledParsed.nutrients
         val sugars = merged["Sugars"]?.value
         val carb = merged["Carbohydrate"]?.value
         val otherCarb = other["Carbohydrate"]
         if (sugars != null && carb != null && sugars > carb + 0.1 && otherCarb != null && otherCarb.value >= sugars - 0.1) {
             merged["Carbohydrate"] = otherCarb
         }
-        return base.copy(nutrients = merged)
+        return ParseSelection(
+            label = base.copy(nutrients = merged),
+            chosenText = if (preferUpscaled) upscaled.text else original.text
+        )
     }
 
-    // Scale-independent detector for narrow/condensed nutrient label fonts (e.g. Kellogg's tables).
-    private fun condensedCellCount(text: Text) = text.textBlocks.flatMap { it.lines }.count { line ->
-        val box = line.boundingBox ?: return@count false
-        line.text.length >= 6 &&
-            line.text.all { c -> c.isLetter() || c == ' ' } &&
-            labelMatcher.findIn(line.text.lowercase()).isNotEmpty() &&
-            box.height() in 10..26 &&
-            box.width().toFloat() / line.text.length < box.height() * 0.46f
+    // Scale-free detector for narrow/condensed nutrient label fonts (e.g. Kellogg's tables).
+    private fun condensedCellCount(text: Text, imageHeight: Int): Int {
+        val maxRelativeHeight = maxOf(26, (imageHeight * 0.045f).toInt())
+        return text.textBlocks.flatMap { it.lines }.count { line ->
+            val box = line.boundingBox ?: return@count false
+            line.text.length >= 6 &&
+                line.text.all { c -> c.isLetter() || c == ' ' } &&
+                labelMatcher.findIn(line.text.lowercase()).isNotEmpty() &&
+                box.height() in 8..maxRelativeHeight &&
+                box.width().toFloat() / line.text.length < box.height() * 0.46f
+        }
     }
 
     // Look for narrow standalone names, not inline amounts or percentage footnotes.

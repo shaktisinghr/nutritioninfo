@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build, unit tests and device OCR tests
+    name: Build, lint, unit tests and device OCR tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -32,8 +32,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build and run unit tests
-        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest
+      - name: Build debug, release (R8), lint and run unit tests
+        run: ./gradlew --no-daemon assembleDebug assembleRelease assembleDebugAndroidTest testDebugUnitTest lintDebug
 
       - name: Enable KVM
         run: |
@@ -41,18 +41,70 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: AVD cache
+        id: avd-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-34-google_apis-x86_64
+
+      - name: Create AVD snapshot for caching
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          disable-animations: true
+          script: echo "AVD snapshot initialized"
+
       - name: Run OCR tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
+          force-avd-creation: false
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
           script: ./gradlew --no-daemon connectedDebugAndroidTest
 
-      - name: Upload test reports
+      - name: Publish OCR test summary
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("build/outputs/androidTest-results/connected/debug/TEST-*.xml"))
+          if not files:
+              print("No Android instrumentation test XML reports found.")
+          else:
+              passed = failed = 0
+              rows = []
+              for f in files:
+                  root = ET.parse(f).getroot()
+                  for tc in root.findall("testcase"):
+                      name = tc.attrib.get("name", "unknown")
+                      t = tc.attrib.get("time", "0")
+                      if tc.find("failure") is not None:
+                          failed += 1
+                          rows.append((name, "FAIL", t))
+                      else:
+                          passed += 1
+                          rows.append((name, "PASS", t))
+              print(f"## OCR Device Test Summary: {passed}/{passed + failed} passed\n")
+              print("| Test | Status | Time (s) |")
+              print("|---|---|---|")
+              for name, status, t in sorted(rows):
+                  print(f"| `{name}` | {status} | {t} |")
+          EOF
+
+      - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -60,5 +112,6 @@ jobs:
           path: |
             build/reports/tests/
             build/reports/androidTests/
+            build/reports/lint-results-debug.html
             build/outputs/androidTest-results/
           if-no-files-found: ignore

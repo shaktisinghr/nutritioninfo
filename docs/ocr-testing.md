@@ -6,9 +6,9 @@ to read nutrition labels with ML Kit, then
 [NutritionLabelParser](../src/main/java/com/example/nutritioninfo/NutritionLabelParser.kt)
 turns the recognised text into values per 100 g. The device test
 [SampleLabelOcrTest](../src/androidTest/java/com/example/nutritioninfo/SampleLabelOcrTest.kt)
-runs both steps on every label image in [src/main/assets](../src/main/assets) and
+runs both steps on every label image in [samples](../samples) (wired into `debug` and `androidTest` assets only) and
 compares the result with
-[expected_results.json](../src/main/assets/expected_results.json).
+[expected_results.json](../samples/expected_results.json).
 
 ## Current status
 
@@ -234,7 +234,7 @@ raw OCR text with `adb logcat -s NutritionInfo`.
 
 ### Adding a label image
 
-1. Put the image (`.jpg`, `.jpeg` or `.png`) in `src/main/assets`.
+1. Put the image (`.jpg`, `.jpeg` or `.png`) in `samples/`.
 2. Add an entry under `images` in `expected_results.json`, using the image file
    name. Put exact per-100 g values under `nutrients`. For values printed as a
    maximum (for example `<0.5 g`), use `upperBounds`. Use the nutrient names and

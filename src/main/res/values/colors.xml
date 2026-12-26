@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="purple_200">#FFBB86FC</color>
-    <color name="purple_500">#FF6200EE</color>
-    <color name="purple_700">#FF3700B3</color>
-    <color name="teal_200">#FF03DAC5</color>
-    <color name="teal_700">#FF018786</color>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <!-- Accessible Nutri-Score grade colors (WCAG AA contrast with paired text colors) -->
+    <color name="nutri_score_a">#FF038141</color>
+    <color name="nutri_score_b">#FF85BB2F</color>
+    <color name="nutri_score_c">#FFFECB02</color>
+    <color name="nutri_score_d">#FFEE8100</color>
+    <color name="nutri_score_e">#FFE63E11</color>
+    <color name="nutri_score_inactive_bg">#33808080</color>
+    <color name="nutri_score_text_light">#FFFFFFFF</color>
+    <color name="nutri_score_text_dark">#FF1B1B1B</color>
 
-    <!-- Nutri-Score Colors -->
-    <color name="nutri_score_a">#FF008000</color> <!-- Dark Green -->
-    <color name="nutri_score_b">#FF8FBC8F</color> <!-- Light Green (using DarkSeaGreen as an example) -->
-    <color name="nutri_score_c">#FFFFFF00</color> <!-- Yellow -->
-    <color name="nutri_score_d">#FFFFA500</color> <!-- Orange -->
-    <color name="nutri_score_e">#FFFF0000</color> <!-- Red -->
+    <!-- UK FSA traffic light chip colors -->
+    <color name="traffic_low_bg">#FF1B5E20</color>
+    <color name="traffic_med_bg">#FFF9A825</color>
+    <color name="traffic_high_bg">#FFC62828</color>
+    <color name="traffic_light_text_on_dark">#FFFFFFFF</color>
+    <color name="traffic_light_text_on_amber">#FF1B1B1B</color>
+
+    <!-- Provenance / badge colors -->
+    <color name="badge_ai_bg">#FF1565C0</color>
+    <color name="badge_edited_bg">#FF00695C</color>
+    <color name="badge_low_conf_bg">#FFBF360C</color>
 </resources>

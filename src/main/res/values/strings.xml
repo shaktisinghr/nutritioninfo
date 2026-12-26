@@ -1,30 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NutritionInfo</string>
+    <string name="app_name">Nutrition Info</string>
 
-    <!-- Add these missing strings -->
-    <string name="sample_image_for_text_recognition">Sample image with nutritional label</string>
-    <string name="recognize_text">Recognize Text</string>
-    <string name="scan_label">Scan</string>
-    <string name="scanner_unavailable_fallback">Document scanner unavailable; using camera instead.</string>
-    <string name="no_text_found">No text found in the image.</string>
-    <string name="recognize_text_prompt">Press \'Recognize Text\' to analyze the image.</string>
+    <!-- Primary actions -->
+    <string name="scan_label">Scan label</string>
+    <string name="choose_photo">Choose photo</string>
+    <string name="open_camera">Camera</string>
+    <string name="capture_photo">Take photo</string>
+    <string name="toggle_torch">Toggle flash</string>
+    <string name="close_camera">Close camera</string>
+    <string name="retry">Retry</string>
+    <string name="history">History</string>
+    <string name="clear_history">Clear</string>
+    <string name="download_ai">Enable AI assist</string>
 
-    <!-- Strings from MainActivity -->
-    <string name="nutritional_label_jpg_file_name">NutritionalLabel.jpg</string>
-    <string name="error_loading_sample_image">Error loading sample image</string>
-    <string name="text_recognition_failed_message">Text recognition failed</string>
-    <string name="error_processing_sample_image">Error processing sample image</string>
-    <string name="log_recognized_text_prefix">Recognized Text: </string>
-    <string name="log_tag_nutrition_info">NutritionInfo</string>
-    <string name="error_could_not_find_value_column_header">No text found in the image.\n(Could not find value column header)</string>
-    <string name="nutri_score_display_format">Nutri-Score: %s</string>
+    <!-- Processing stages -->
+    <string name="stage_loading_image">Loading image…</string>
+    <string name="stage_reading_label">Reading label…</string>
+    <string name="stage_enhancing_label">Enhancing detail…</string>
+    <string name="stage_ai_assist">Checking with on-device AI…</string>
+
+    <!-- Empty & error states -->
+    <string name="empty_image_prompt">Scan a nutrition label or choose a photo to analyze per-100g values.</string>
+    <string name="label_preview_desc">Captured nutrition label preview</string>
+    <string name="no_nutritional_data_detected">No nutritional data detected. Try brighter lighting, hold the label flat, or crop tightly around the nutrition table.</string>
+    <string name="recognition_failed">Could not read the label. Try another photo with even lighting.</string>
+    <string name="scanner_unavailable_fallback">Document scanner is unavailable on this device. Choose a photo or use the camera instead.</string>
+    <string name="camera_frame_hint">Align the nutrition table in frame, then tap Take photo.</string>
+    <string name="camera_permission_rationale">Camera access is only needed for the in-app camera. Scan label and Choose photo work without it.</string>
+    <string name="camera_permission_denied">Camera permission declined. You can still use Scan label or Choose photo.</string>
+    <string name="camera_permission_grant">Allow</string>
+
+    <!-- Nutri-Score & basis -->
+    <string name="estimated_score_title">Estimated Nutrition Score</string>
+    <string name="category_food">Food</string>
+    <string name="category_beverage">Beverage</string>
+    <string name="estimated_score_display">Grade %1$s (score %2$d)</string>
+    <string name="estimated_score_a11y">Estimated score %1$s, numeric score %2$d</string>
+    <string name="estimated_score_insufficient">Not enough data for a score. Missing: %1$s. Tap "+ Add value" below to fill in.</string>
+    <string name="estimated_score_disclaimer">Estimated 2023 algorithm – excludes fruit &amp; vegetable content.</string>
+    <string name="score_protein_capped_note">Protein points capped (negative points ≥ 11).</string>
+    <string name="basis_per_100g">Values per 100 g</string>
+    <string name="basis_per_100ml">Values per 100 ml</string>
+    <string name="basis_per_serving_scaled">Scaled to 100 g (from %1$s g serving)</string>
+    <string name="tap_to_edit_hint">Tap any nutrient to edit</string>
+    <string name="add_nutrient">+ Add value</string>
+    <string name="ai_assisted_banner">AI-assisted</string>
+    <string name="ai_checking_banner">Checking with AI…</string>
+
+    <!-- Traffic light & provenance badges -->
+    <string name="traffic_low">Low</string>
+    <string name="traffic_med">Med</string>
+    <string name="traffic_high">High</string>
+    <string name="badge_ai_suggested">AI</string>
+    <string name="badge_user_edited">Edited</string>
+    <string name="badge_low_confidence">Check</string>
+
+    <!-- Localized nutrient names -->
+    <string name="nutrient_energy">Energy</string>
+    <string name="nutrient_fat">Fat</string>
+    <string name="nutrient_saturated_fat">Saturated Fat</string>
+    <string name="nutrient_trans_fat">Trans Fat</string>
+    <string name="nutrient_carbohydrate">Carbohydrate</string>
+    <string name="nutrient_sugars">Sugars</string>
+    <string name="nutrient_added_sugars">Added Sugars</string>
+    <string name="nutrient_protein">Protein</string>
+    <string name="nutrient_fibre">Fibre</string>
+    <string name="nutrient_salt">Salt</string>
+    <string name="nutrient_sodium">Sodium</string>
+
+    <!-- Edit & history dialogs -->
+    <string name="edit_nutrient_title">Edit %1$s (%2$s)</string>
+    <string name="edit_nutrient_hint">Value per 100 g / 100 ml</string>
+    <string name="add_nutrient_dialog_title">Add or edit nutrient</string>
+    <string name="save">Save</string>
+    <string name="remove">Remove</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="history_empty">No recent scans yet.</string>
+    <string name="history_no_grade">Incomplete</string>
+    <string name="grade_a">A</string>
+    <string name="grade_b">B</string>
+    <string name="grade_c">C</string>
+    <string name="grade_d">D</string>
+    <string name="grade_e">E</string>
+    <string name="thumbs_up_symbol">✓</string>
+    <string name="thumbs_down_symbol">✕</string>
+
+    <!-- GenAI download messages -->
+    <string name="ai_download_started">Downloading on-device AI model…</string>
+    <string name="ai_download_completed">On-device AI model ready.</string>
+    <string name="ai_download_failed">Could not download AI model.</string>
+
+    <!-- Debug-only sample browser -->
     <string name="prev">Prev</string>
     <string name="next">Next</string>
-    <string name="thumbs_up">👍</string>
-    <string name="thumbs_down">👎</string>
-    <string name="feedback_recorded_up">Feedback recorded: 👍</string>
-    <string name="feedback_recorded_down">Feedback recorded: 👎</string>
-    <string name="no_nutritional_data_detected">No nutritional data detected.</string>
-    <string name="recognition_failed">Recognition failed</string>
-    <string name="camera_permission_required">Camera permission required</string>
+    <string name="analyze_sample">Analyze</string>
+    <string name="thumbs_up_desc">Mark parse as accurate</string>
+    <string name="thumbs_down_desc">Report parse as inaccurate</string>
+    <string name="feedback_recorded_up">Accuracy feedback saved locally (accurate).</string>
+    <string name="feedback_recorded_down">Accuracy feedback saved locally (needs fix).</string>
 </resources>
